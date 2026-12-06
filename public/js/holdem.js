@@ -1,0 +1,402 @@
+// 德州撲克桌面
+import { h, fmt, cardEl, sound, clock, confirmBox, toast, notifyTurn } from './util.js';
+import { state, act } from './net.js';
+import { chipsDialog, SidePanel, timerPercent } from './common.js';
+
+export class HoldemView {
+  constructor(container, roomId) {
+    this.container = container;
+    this.roomId = roomId;
+    this.side = new SidePanel();
+    this.pre = { checkFold: false, check: false, callAny: false };
+    this.prevHandId = null;
+    this.prevBoardLen = 0;
+    this.prevToAct = null;
+    this.prevBet = null;
+    this.decisionKey = null;
+    this.warned = false;
+    this.mount();
+    this.timer = setInterval(() => this.tick(), 100);
+    this.onResize = () => { if (this.t) this.renderSeats(this.t); };
+    window.addEventListener('resize', this.onResize);
+  }
+
+  mount() {
+    this.title = h('div', { class: 'table-title' });
+    this.seatsEl = h('div', { class: 'seats' });
+    this.boardEl = h('div', { class: 'board' });
+    this.potEl = h('div', { class: 'pot' });
+    this.stageEl = h('div', { class: 'stage' });
+    this.resultEl = h('div', { class: 'results' });
+    this.actionBar = h('div', { class: 'action-bar' });
+    this.felt = h('div', { class: 'felt holdem-felt' },
+      h('div', { class: 'felt-logo' }, '室友賭場'),
+      h('div', { class: 'center' }, this.stageEl, this.boardEl, this.potEl, this.resultEl),
+      this.seatsEl);
+    this.el = h('div', { class: 'table-page' },
+      h('div', { class: 'table-main' },
+        h('div', { class: 'table-header' },
+          h('button', { class: 'btn ghost small', onclick: () => this.leave() }, '← 大廳'),
+          this.title),
+        h('div', { class: 'felt-wrap' }, this.felt),
+        this.actionBar),
+      this.side.el);
+    this.container.replaceChildren(this.el);
+  }
+
+  async leave() {
+    const t = state.table;
+    const seated = t && t.me;
+    if (seated) {
+      const ok = await confirmBox('離開房間', '離開房間會離座，桌上籌碼會退回你的籌碼帳戶（如果正在牌局中，會在本手結束後離座）。確定嗎？', '離座並離開', 'danger');
+      if (!ok) return;
+      await act('table:stand');
+    }
+    await act('room:leave');
+    location.hash = '#/lobby';
+  }
+
+  destroy() {
+    window.removeEventListener('resize', this.onResize);
+    clearInterval(this.timer);
+    this.side.destroy();
+  }
+
+  // ---------------- 更新 ----------------
+  update(t) {
+    this.t = t;
+    clock.sync(t.serverNow);
+    const hd = t.hand;
+    const s = t.settings;
+    this.title.replaceChildren(
+      h('b', {}, t.name),
+      h('span', { class: 'muted' }, ` 盲注 ${fmt(s.sb)}/${fmt(s.bb)}${s.ante ? ` 前注 ${fmt(s.ante)}` : ''} · 買入 ${fmt(s.minBuyIn)}~${fmt(s.maxBuyIn)}`));
+
+    // 音效與預先動作重設
+    if (hd && hd.id !== this.prevHandId) {
+      this.pre = { checkFold: false, check: false, callAny: false };
+      if (t.me && t.seats[t.me.seat]?.inHand) sound.card();
+      this.prevBoardLen = 0;
+    }
+    if (hd && hd.board.length > this.prevBoardLen && hd.id === this.prevHandId) sound.card();
+    if (hd && this.prevBet !== null && hd.currentBet !== this.prevBet && hd.id === this.prevHandId) {
+      sound.chip();
+      this.pre.check = false; // 有人下注後取消「自動過牌」
+    }
+    const myTurn = !!(t.me && t.me.myTurn);
+    if (myTurn && this.prevToAct !== hd.toAct) {
+      sound.turn();
+      notifyTurn();
+      this.warned = false;
+    }
+    if (hd && hd.results && !this.hadResults && t.me) {
+      const won = hd.results.pots.some((p) => p.winners.some((w) => w.seat === t.me.seat));
+      if (won) sound.win();
+    }
+    this.hadResults = !!(hd && hd.results);
+
+    this.renderSeats(t);
+    this.renderCenter(t);
+    this.renderActions(t);
+    this.side.updateLog(t.log);
+
+    this.prevHandId = hd ? hd.id : null;
+    this.prevBoardLen = hd ? hd.board.length : 0;
+    this.prevToAct = hd ? hd.toAct : null;
+    this.prevBet = hd ? hd.currentBet : null;
+
+    // 預先動作
+    if (myTurn) this.runPreAction(t);
+  }
+
+  runPreAction(t) {
+    const me = t.me;
+    let action = null;
+    if (this.pre.checkFold) action = me.canCheck ? 'check' : 'fold';
+    else if (this.pre.check && me.canCheck) action = 'check';
+    else if (this.pre.callAny) action = me.canCheck ? 'check' : 'call';
+    if (!action) return;
+    this.pre = { checkFold: false, check: false, callAny: false };
+    setTimeout(() => act('holdem:action', { type: action }), 350);
+  }
+
+  seatPos(rel, n, rx, ry) {
+    const ang = (Math.PI / 2) + rel * (2 * Math.PI / n);
+    return { x: 50 + rx * Math.cos(ang), y: 50 + ry * Math.sin(ang) };
+  }
+
+  renderSeats(t) {
+    const n = t.seats.length;
+    const anchor = t.me ? t.me.seat : 0;
+    const hd = t.hand;
+    const winners = new Map();
+    if (hd && hd.results) {
+      for (const pot of hd.results.pots) for (const w of pot.winners) winners.set(w.seat, (winners.get(w.seat) || 0) + w.amount);
+    }
+    const bestCards = new Set(hd && hd.results && !hd.results.byFold ? hd.results.pots.flatMap((p) => p.best || []) : []);
+    const newHand = hd && hd.id !== this.prevHandId;
+    // 手機直式：桌子變成直的橢圓，座位半徑跟著調整
+    const portrait = this.felt.clientHeight > this.felt.clientWidth;
+    this.felt.classList.toggle('portrait', portrait);
+    const [rx, ry, bx, by] = portrait ? [40, 44, 25, 29] : [44, 41, 27, 23];
+    const frag = [];
+    t.seats.forEach((p, i) => {
+      const rel = (i - anchor + n) % n;
+      const pos = this.seatPos(rel, n, rx, ry);
+      const betPos = this.seatPos(rel, n, bx, by);
+      const style = { left: pos.x + '%', top: pos.y + '%' };
+      if (!p) {
+        frag.push(h('div', { class: 'seat empty', style },
+          t.me ? h('div', { class: 'seat-empty' }, '空位')
+            : h('button', { class: 'btn sit-btn', onclick: () => this.sitDialog(i) }, `坐下 #${i + 1}`)));
+        return;
+      }
+      const isMe = t.me && t.me.seat === i;
+      const active = hd && hd.toAct === i;
+      const won = winners.get(i);
+      const cls = ['seat', isMe && 'me', active && 'active', p.folded && 'folded', p.allIn && 'allin',
+        (p.sittingOut || p.busted) && 'away', won && 'winner', rel === 0 && 'bottom'].filter(Boolean).join(' ');
+      let status = p.lastAction || '';
+      if (p.busted) status = '籌碼用完';
+      else if (p.sittingOut) status = '暫離';
+      if (p.leaving) status = '離座中';
+      if (won) status = `+${fmt(won)}`;
+      const online = p.online !== false;
+      const cards = h('div', { class: 'seat-cards' },
+        p.cards.map((c) => {
+          const el = cardEl(c, `${isMe ? 'md' : 'sm'} ${newHand ? 'deal' : ''}`);
+          if (c && bestCards.has(c)) el.classList.add('best');
+          return el;
+        }));
+      frag.push(h('div', { class: cls, style },
+        cards,
+        h('div', { class: 'seat-box' },
+          h('div', { class: 'avatar' }, p.name.slice(0, 1).toUpperCase()),
+          h('div', { class: 'seat-info' },
+            h('div', { class: 'seat-name' }, p.name, online ? null : h('span', { class: 'offline' }, ' 斷線')),
+            h('div', { class: 'seat-stack' }, fmt(p.stack))),
+          p.isButton ? h('div', { class: 'dealer-btn' }, 'D') : null,
+          h('div', { class: 'timer-bar' }, h('i'))),
+        status ? h('div', { class: `seat-status ${won ? 'won' : ''}` }, status) : null,
+        p.revealed && p.handDesc && hd && hd.stage === 'showdown' ? h('div', { class: 'seat-hand' }, p.handDesc) : null));
+      if (p.bet > 0) {
+        frag.push(h('div', { class: 'bet-chip', style: { left: betPos.x + '%', top: betPos.y + '%' } },
+          h('span', { class: 'chip-icon' }), fmt(p.bet),
+          p.isSB && hd && hd.stage === 'preflop' ? h('small', {}, ' SB') : null,
+          p.isBB && hd && hd.stage === 'preflop' ? h('small', {}, ' BB') : null));
+      }
+    });
+    this.seatsEl.replaceChildren(...frag);
+  }
+
+  renderCenter(t) {
+    const hd = t.hand;
+    const slots = [];
+    const bestCards = new Set(hd && hd.results && !hd.results.byFold ? hd.results.pots.flatMap((p) => p.best || []) : []);
+    for (let i = 0; i < 5; i++) {
+      const c = hd && hd.board[i];
+      if (c) {
+        const el = cardEl(c, `lg ${i >= this.prevBoardLen || hd.id !== this.prevHandId ? 'deal' : ''}`);
+        if (bestCards.has(c)) el.classList.add('best');
+        slots.push(el);
+      } else slots.push(h('div', { class: 'card slot lg' }));
+    }
+    this.boardEl.replaceChildren(...slots);
+    if (hd) {
+      this.stageEl.textContent = `第 ${hd.id} 手 · ${hd.stageName}`;
+      this.potEl.replaceChildren(...[h('span', { class: 'chip-icon' }), `底池 ${fmt(hd.pot)}`,
+        hd.totalPot !== hd.pot ? h('small', {}, `（含下注 ${fmt(hd.totalPot)}）`) : null].filter(Boolean));
+      this.potEl.hidden = false;
+    } else {
+      const seated = t.seats.filter(Boolean);
+      const ready = seated.filter((p) => p.stack > 0 && !p.sittingOut);
+      this.stageEl.textContent = ready.length >= 2 ? '下一手即將開始…' : '等待玩家入座（至少 2 人）';
+      this.potEl.hidden = true;
+    }
+    if (hd && hd.results) {
+      this.resultEl.replaceChildren(...hd.results.pots.map((pot) => h('div', { class: 'result-line' },
+        h('b', {}, pot.winners.map((w) => w.name).join('、')),
+        ` ${pot.winners.length > 1 ? '平分' : '贏得'}${pot.name ? ' ' + pot.name : ''} `,
+        h('span', { class: 'gold' }, fmt(pot.amount)),
+        pot.desc ? h('span', { class: 'muted' }, ` · ${pot.desc}`) : null)));
+      this.resultEl.hidden = false;
+    } else {
+      this.resultEl.hidden = true;
+    }
+  }
+
+  // ---------------- 操作列 ----------------
+  renderActions(t) {
+    const me = t.me;
+    const hd = t.hand;
+    if (!me) {
+      this.decisionKey = null;
+      const chips = state.me ? state.me.chips : 0;
+      this.actionBar.replaceChildren(h('div', { class: 'action-hint' },
+        '👀 觀戰中 — 點選空位「坐下」加入牌局。',
+        h('span', { class: 'muted' }, ` 你的籌碼：${fmt(chips)}`)));
+      return;
+    }
+    const mine = t.seats[me.seat];
+    const info = h('div', { class: 'my-info' },
+      h('div', {}, '桌上籌碼 ', h('b', { class: 'gold' }, fmt(mine.stack)),
+        mine.pendingTopUp ? h('span', { class: 'muted' }, ` (+${fmt(mine.pendingTopUp)})`) : null),
+      mine.handDesc ? h('div', { class: 'hand-desc' }, '牌型：', h('b', {}, mine.handDesc)) : null);
+
+    const utils = h('div', { class: 'util-btns' },
+      hd && hd.settled && mine.cards.length && !mine.revealed
+        ? h('button', { class: 'btn small', onclick: () => act('holdem:show') }, '亮牌') : null,
+      h('button', { class: 'btn small ghost', onclick: () => this.topUpDialog() }, '補充籌碼'),
+      h('button', {
+        class: 'btn small ghost',
+        onclick: () => act('holdem:sitout', { value: !mine.sittingOut }),
+      }, mine.sittingOut ? (mine.busted ? '暫離中' : '回到座位') : '暫離'),
+      h('button', { class: 'btn small ghost danger-text', onclick: () => this.stand() }, mine.leaving ? '離座中…' : '離座'));
+
+    let middle;
+    if (me.myTurn) {
+      const key = `${hd.id}-${hd.toAct}-${hd.currentBet}-${hd.stage}`;
+      if (key === this.decisionKey && this.decisionEl) {
+        middle = this.decisionEl;
+      } else {
+        this.decisionKey = key;
+        middle = this.decisionEl = this.buildDecision(t);
+      }
+    } else {
+      this.decisionKey = null;
+      this.decisionEl = null;
+      const canPre = hd && !hd.settled && mine.inHand && !mine.folded && !mine.allIn;
+      if (canPre) {
+        const chk = (k, label) => h('label', { class: 'pre' },
+          h('input', {
+            type: 'checkbox',
+            checked: this.pre[k],
+            onchange: (e) => {
+              this.pre = { checkFold: false, check: false, callAny: false };
+              this.pre[k] = e.target.checked;
+              this.renderActions(this.t);
+            },
+          }), label);
+        middle = h('div', { class: 'pre-actions' },
+          chk('checkFold', '過牌/棄牌'), chk('check', '自動過牌'), chk('callAny', '跟任何注'));
+      } else if (mine.busted) {
+        middle = h('div', { class: 'action-hint' }, '籌碼用完了，請「補充籌碼」或離座');
+      } else if (mine.sittingOut) {
+        middle = h('div', { class: 'action-hint' }, '你目前暫離，按「回到座位」參加下一手');
+      } else {
+        middle = h('div', { class: 'action-hint muted' }, hd ? (mine.folded ? '已棄牌，等待下一手' : '等待中…') : '等待下一手開始');
+      }
+    }
+    this.actionBar.replaceChildren(info, middle, utils);
+  }
+
+  buildDecision(t) {
+    const me = t.me;
+    const hd = t.hand;
+    const bb = t.settings.bb;
+    const countdown = h('div', { class: 'countdown' });
+    this.countdownEl = countdown;
+    const btns = [];
+    btns.push(h('button', { class: 'btn danger', onclick: () => act('holdem:action', { type: 'fold' }) }, '棄牌'));
+    if (me.canCheck) btns.push(h('button', { class: 'btn', onclick: () => act('holdem:action', { type: 'check' }) }, '過牌'));
+    else {
+      const allInCall = me.toCall >= me.stack;
+      btns.push(h('button', { class: 'btn success', onclick: () => act('holdem:action', { type: 'call' }) },
+        allInCall ? `All-in 跟注 ${fmt(me.toCall)}` : `跟注 ${fmt(me.toCall)}`));
+    }
+    let raiseBox = null;
+    if (me.canRaise) {
+      const min = me.minRaiseTo;
+      const max = me.maxRaiseTo;
+      const isBet = hd.currentBet === 0;
+      const input = h('input', { type: 'number', min, max, step: 1, value: min, inputmode: 'numeric', class: 'raise-input' });
+      const range = h('input', { type: 'range', min, max, step: Math.max(1, Math.floor(bb / 10)), value: min });
+      const raiseBtn = h('button', { class: 'btn primary' });
+      const label = () => {
+        const v = Number(input.value);
+        raiseBtn.textContent = v >= max ? `All-in ${fmt(max)}` : `${isBet ? '下注' : '加注到'} ${fmt(v)}`;
+      };
+      const set = (v) => {
+        v = Math.round(Math.max(min, Math.min(max, v)));
+        input.value = v;
+        range.value = v;
+        label();
+      };
+      input.addEventListener('input', () => { range.value = input.value; label(); });
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') raiseBtn.click(); });
+      range.addEventListener('input', () => { input.value = range.value; label(); });
+      raiseBtn.addEventListener('click', () => {
+        const v = Math.round(Number(input.value));
+        if (v >= max) act('holdem:action', { type: 'allin' });
+        else act('holdem:action', { type: isBet ? 'bet' : 'raise', amount: v });
+      });
+      label();
+      const potAfterCall = hd.totalPot + me.toCall;
+      const preset = (txt, frac) => h('button', { class: 'btn small ghost', onclick: () => set(hd.currentBet + potAfterCall * frac) }, txt);
+      raiseBox = h('div', { class: 'raise-box' },
+        h('div', { class: 'presets' },
+          h('button', { class: 'btn small ghost', onclick: () => set(min) }, '最小'),
+          preset('½池', 0.5), preset('¾池', 0.75), preset('1池', 1),
+          isBet || hd.stage !== 'preflop' ? null : h('button', { class: 'btn small ghost', onclick: () => set(bb * 3) }, '3BB'),
+          h('button', { class: 'btn small ghost', onclick: () => set(max) }, 'All-in')),
+        h('div', { class: 'raise-row' }, range, input, raiseBtn));
+    } else if (me.toCall < me.stack && !me.canCheck) {
+      raiseBox = h('div', { class: 'muted small' }, '（不足額加注，不能再加注）');
+    }
+    return h('div', { class: 'decision' }, h('div', { class: 'decision-btns' }, countdown, ...btns), raiseBox);
+  }
+
+  // ---------------- 對話框 ----------------
+  sitDialog(seat) {
+    const s = this.t.settings;
+    chipsDialog({
+      title: `坐下 #${seat + 1}・買入籌碼`,
+      min: s.minBuyIn,
+      max: s.maxBuyIn,
+      confirmLabel: '買入並坐下',
+      onConfirm: (amount) => act('table:sit', { seat, buyIn: amount }),
+    });
+  }
+
+  topUpDialog() {
+    const t = this.t;
+    const mine = t.seats[t.me.seat];
+    const room = t.settings.maxBuyIn - mine.stack - mine.pendingTopUp;
+    if (room <= 0) { toast('已達桌上籌碼上限', 'info'); return; }
+    chipsDialog({
+      title: '補充籌碼',
+      min: 1,
+      max: room,
+      confirmLabel: '補充',
+      onConfirm: (amount) => act('table:topup', { amount }),
+    });
+  }
+
+  async stand() {
+    const t = this.t;
+    const mine = t.seats[t.me.seat];
+    const inHand = t.hand && mine.inHand && !mine.folded && !t.hand.settled;
+    const ok = await confirmBox('離座', inHand ? '你正在牌局中，離座會直接棄牌，並在本手結束後退回籌碼。確定嗎？' : `確定要離座嗎？桌上 ${fmt(mine.stack)} 籌碼會退回你的籌碼帳戶。`, '離座', 'danger');
+    if (ok) act('table:stand');
+  }
+
+  tick() {
+    const t = this.t;
+    if (!t || !t.hand || t.hand.toAct < 0) return;
+    const pct = timerPercent(t.hand.deadline, t.settings.actionTime, clock.now());
+    const bar = this.seatsEl.querySelector('.seat.active .timer-bar i');
+    if (bar) {
+      bar.style.width = pct + '%';
+      bar.style.background = pct < 25 ? '#ff5252' : pct < 50 ? '#ffb300' : '#4caf50';
+    }
+    if (t.me && t.me.myTurn && this.countdownEl) {
+      const sec = Math.max(0, Math.ceil((t.hand.deadline - clock.now()) / 1000));
+      this.countdownEl.textContent = `${sec}s`;
+      this.countdownEl.classList.toggle('urgent', sec <= 5);
+      if (sec <= 5 && !this.warned) {
+        this.warned = true;
+        sound.tone(440, 0.15, 'square', 0.06);
+      }
+    }
+  }
+}

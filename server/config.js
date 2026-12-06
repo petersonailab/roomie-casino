@@ -1,0 +1,33 @@
+'use strict';
+// 所有可調整的遊戲參數都集中在這裡。
+
+module.exports = {
+  PORT: Number(process.env.PORT) || 3000,
+  DATA_FILE: process.env.DATA_FILE || require('path').join(__dirname, '..', 'data', 'db.json'),
+
+  // 經濟系統
+  STARTING_CASH: 1_000_000, // 每位玩家初始資金
+  CHIP_RATE: 1, // 1 元現金 = 1 籌碼
+
+  // 銀行貸款
+  BANK: {
+    CREDIT_LIMIT: 5_000_000, // 未償還貸款總額上限（本金＋利息）
+    MIN_LOAN: 10_000,
+    PENALTY_MULTIPLIER: 3, // 逾期後利率倍數
+    COLLECT_INTERVAL_MS: 60_000, // 逾期催收頻率
+    PLANS: [
+      { id: 'short', name: '短期週轉', hours: 1, ratePerHour: 0.03, desc: '1 小時內還清，每小時 3% 複利' },
+      { id: 'mid', name: '標準貸款', hours: 6, ratePerHour: 0.015, desc: '6 小時內還清，每小時 1.5% 複利' },
+      { id: 'long', name: '長期貸款', hours: 24, ratePerHour: 0.008, desc: '24 小時內還清，每小時 0.8% 複利' },
+    ],
+  },
+
+  // 預設房間（伺服器啟動時建立，永不刪除）
+  DEFAULT_ROOMS: [
+    { type: 'holdem', name: '德州撲克・小額桌', settings: { sb: 500, bb: 1000, ante: 0, maxSeats: 9, actionTime: 30 } },
+    { type: 'holdem', name: '德州撲克・高額桌', settings: { sb: 5000, bb: 10000, ante: 1000, maxSeats: 6, actionTime: 30 } },
+    { type: 'bigtwo', name: '大老二・每張 1,000', settings: { stake: 1000, maxSeats: 4, actionTime: 30, allowFlush: true, bombs: false } },
+  ],
+
+  EMPTY_ROOM_TTL_MS: 5 * 60_000, // 玩家自建房間無人後多久刪除
+};

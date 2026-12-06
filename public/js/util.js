@@ -1,0 +1,183 @@
+// 共用小工具：DOM、格式化、提示、對話框、撲克牌、音效
+export const $ = (sel, root = document) => root.querySelector(sel);
+export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+export function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+    else if (k === 'dataset') Object.assign(el.dataset, v);
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+export const fmt = (n) => Math.round(Number(n) || 0).toLocaleString('en-US');
+
+export function fmtWan(n) {
+  n = Math.round(Number(n) || 0);
+  const sign = n < 0 ? '-' : '';
+  const a = Math.abs(n);
+  if (a >= 1e8) return sign + trim(a / 1e8) + '億';
+  if (a >= 1e4) return sign + trim(a / 1e4) + '萬';
+  return sign + a.toLocaleString('en-US');
+}
+function trim(x) {
+  return (Math.round(x * 100) / 100).toString();
+}
+
+export function fmtDuration(ms) {
+  const neg = ms < 0;
+  ms = Math.abs(ms);
+  const s = Math.floor(ms / 1000);
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = s % 60;
+  const str = hh > 0 ? `${hh}小時${String(mm).padStart(2, '0')}分` : `${mm}分${String(ss).padStart(2, '0')}秒`;
+  return neg ? `逾期 ${str}` : str;
+}
+
+export function fmtTime(t) {
+  const d = new Date(t);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+// ---------- 提示訊息 ----------
+export function toast(text, kind = 'info', ms = 3200) {
+  let box = $('#toasts');
+  if (!box) {
+    box = h('div', { id: 'toasts' });
+    document.body.append(box);
+  }
+  const el = h('div', { class: `toast ${kind}` }, text);
+  box.append(el);
+  setTimeout(() => el.classList.add('hide'), ms);
+  setTimeout(() => el.remove(), ms + 400);
+}
+
+// ---------- 對話框 ----------
+export function modal({ title, body, actions = [], onClose, wide = false }) {
+  const close = () => {
+    overlay.remove();
+    document.removeEventListener('keydown', onKey);
+    if (onClose) onClose();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const footer = h('div', { class: 'modal-actions' },
+    actions.map((a) => h('button', {
+      class: `btn ${a.kind || ''}`,
+      onclick: async () => {
+        if (a.onClick) {
+          const r = await a.onClick();
+          if (r === false) return;
+        }
+        close();
+      },
+    }, a.label)));
+  const box = h('div', { class: `modal ${wide ? 'wide' : ''}` },
+    h('div', { class: 'modal-head' }, h('h3', {}, title), h('button', { class: 'icon-btn', onclick: close, title: '關閉' }, '✕')),
+    h('div', { class: 'modal-body' }, body),
+    actions.length ? footer : null);
+  const overlay = h('div', { class: 'overlay', onmousedown: (e) => { if (e.target === overlay) close(); } }, box);
+  document.body.append(overlay);
+  document.addEventListener('keydown', onKey);
+  const first = box.querySelector('input');
+  if (first) setTimeout(() => first.focus(), 30);
+  return { close, box };
+}
+
+export function confirmBox(title, text, okLabel = '確定', kind = 'primary') {
+  return new Promise((resolve) => {
+    let ok = false;
+    modal({
+      title,
+      body: h('p', {}, text),
+      actions: [
+        { label: '取消' },
+        { label: okLabel, kind, onClick: () => { ok = true; } },
+      ],
+      onClose: () => resolve(ok),
+    });
+  });
+}
+
+// ---------- 撲克牌 ----------
+const SUIT = { c: '♣', d: '♦', h: '♥', s: '♠' };
+export const rankLabel = (r) => (r === 'T' ? '10' : r);
+export const cardText = (c) => rankLabel(c[0]) + SUIT[c[1]];
+
+export function cardEl(code, extra = '') {
+  if (!code) return h('div', { class: `card back ${extra}` });
+  const red = code[1] === 'h' || code[1] === 'd';
+  return h('div', { class: `card ${red ? 'red' : 'black'} ${extra}`, dataset: { card: code } },
+    h('span', { class: 'c-rank' }, rankLabel(code[0])),
+    h('span', { class: 'c-suit' }, SUIT[code[1]]),
+    h('span', { class: 'c-big' }, SUIT[code[1]]));
+}
+
+// ---------- 音效（Web Audio 合成，不需要音檔） ----------
+let ctx = null;
+export const sound = {
+  muted: localStorage.getItem('muted') === '1',
+  toggle() {
+    this.muted = !this.muted;
+    localStorage.setItem('muted', this.muted ? '1' : '0');
+    return this.muted;
+  },
+  tone(freq, dur = 0.12, type = 'sine', vol = 0.12, delay = 0) {
+    if (this.muted) return;
+    try {
+      ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+      const t = ctx.currentTime + delay;
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + dur + 0.02);
+    } catch { /* 瀏覽器不支援就算了 */ }
+  },
+  turn() { this.tone(660, 0.12, 'triangle', 0.15); this.tone(880, 0.18, 'triangle', 0.15, 0.13); },
+  chip() { this.tone(1800, 0.05, 'square', 0.04); this.tone(2400, 0.04, 'square', 0.03, 0.04); },
+  card() { this.tone(320, 0.06, 'sawtooth', 0.03); },
+  win() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.12, i * 0.1)); },
+  fold() { this.tone(200, 0.12, 'sine', 0.08); },
+  error() { this.tone(160, 0.2, 'square', 0.05); },
+};
+
+// ---------- 伺服器時間同步 ----------
+export const clock = {
+  offset: 0,
+  sync(serverNow) { if (serverNow) this.offset = serverNow - Date.now(); },
+  now() { return Date.now() + this.offset; },
+};
+
+// 分頁在背景時，輪到自己就讓標題閃爍提醒
+const baseTitle = document.title;
+let flashTimer = null;
+export function notifyTurn() {
+  if (!document.hidden || flashTimer) return;
+  let on = false;
+  flashTimer = setInterval(() => {
+    on = !on;
+    document.title = on ? '🔔 輪到你了！' : baseTitle;
+  }, 900);
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && flashTimer) {
+    clearInterval(flashTimer);
+    flashTimer = null;
+    document.title = baseTitle;
+  }
+});
