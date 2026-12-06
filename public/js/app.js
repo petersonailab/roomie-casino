@@ -16,7 +16,9 @@ socket.on('connect', async () => {
   const token = localStorage.getItem('token');
   if (!token) return renderAuth();
   try {
-    await send('auth:token', { token });
+    const res = await send('auth:token', { token });
+    // 直接用回應裡的帳號資料；伺服器的 'me' 推送會晚一點才到，等它的話重新整理會卡在「載入中…」
+    state.me = res.user;
     route(true);
   } catch {
     localStorage.removeItem('token');
