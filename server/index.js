@@ -27,6 +27,7 @@ function createApp({
   const ephemeral = !!process.env.RENDER && store.backend.kind === 'file';
   const rooms = new Map();
   const userSockets = new Map(); // userId -> Set<socket>
+  const lastQuick = new Map(); // userId -> 上次快發訊息的時間
   let roomSeq = 0;
 
   store.tableStackProvider = () => {
@@ -136,7 +137,7 @@ function createApp({
 
   // ---------- Socket 事件 ----------
   io.on('connection', (socket) => {
-    socket.emit('hello', { startingCash: config.STARTING_CASH });
+    socket.emit('hello', { startingCash: config.STARTING_CASH, quickMessages: config.QUICK_MESSAGES });
     const on = (event, handler, needAuth = true) => {
       socket.on(event, (data, ack) => {
         try {
@@ -290,6 +291,18 @@ function createApp({
       const msg = { from: user().username, text, t: Date.now() };
       if (socket.data.roomId) io.to('room:' + socket.data.roomId).emit('chat', { ...msg, scope: 'room' });
       else io.to('lobby').emit('chat', { ...msg, scope: 'lobby' });
+    });
+
+    // 快發訊息：只能送預設的句子，每人有冷卻時間
+    on('quick', ({ idx }) => {
+      const t = currentTable();
+      const text = config.QUICK_MESSAGES[Number(idx)];
+      if (!Number.isInteger(Number(idx)) || !text) throw new Error('沒有這句話');
+      const now = Date.now();
+      const u = user();
+      if (now - (lastQuick.get(u.id) || 0) < config.QUICK_COOLDOWN_MS) throw new Error('講太快了，等一下再說 😅');
+      lastQuick.set(u.id, now);
+      io.to('room:' + t.id).emit('quick', { from: u.username, seat: t.seatOf(u.id), text, t: now });
     });
 
     socket.on('disconnect', () => unbind());

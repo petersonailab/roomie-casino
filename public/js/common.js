@@ -1,5 +1,5 @@
-// 桌子共用元件：買入對話框、紀錄 / 聊天側欄
-import { h, fmt, fmtTime, modal, toast } from './util.js';
+// 桌子共用元件：買入對話框、紀錄 / 聊天側欄、快發訊息、籌碼飛行動畫
+import { h, fmt, fmtTime, modal, toast, sound } from './util.js';
 import { state, act, on } from './net.js';
 
 // 買入 / 補充籌碼對話框（籌碼不足時可直接從現金兌換）
@@ -84,6 +84,7 @@ export class SidePanel {
         h('div', { class: 'chat-input' }, this.chatInput, h('button', { class: 'btn small primary', onclick: sendChat }, '送出'))));
     this.lastLogId = 0;
     this.offChat = on('chat', (m) => { if (m.scope === 'room') this.addChat(m); });
+    this.offQuick = on('quick', (m) => this.addChat({ ...m, text: `「${m.text}」` }, 'quick'));
   }
 
   show(tab) {
@@ -110,8 +111,8 @@ export class SidePanel {
     if (atBottom) this.logList.scrollTop = this.logList.scrollHeight;
   }
 
-  addChat(m) {
-    this.chatList.append(h('div', { class: 'chat-line' }, h('span', { class: 'time' }, fmtTime(m.t)), h('b', {}, m.from + '：'), m.text));
+  addChat(m, kind = '') {
+    this.chatList.append(h('div', { class: `chat-line ${kind}` }, h('span', { class: 'time' }, fmtTime(m.t)), h('b', {}, m.from + '：'), m.text));
     this.chatList.scrollTop = this.chatList.scrollHeight;
     if (this.tab !== 'chat') {
       this.unread++;
@@ -121,7 +122,101 @@ export class SidePanel {
 
   destroy() {
     this.offChat();
+    this.offQuick();
   }
+}
+
+// ---------- 快發訊息：按鈕 + 選單，收到時在桌子中央跳出大字 ----------
+export class QuickChat {
+  constructor(felt) {
+    this.layer = h('div', { class: 'quick-layer' });
+    felt.append(this.layer);
+    this.menu = h('div', { class: 'quick-menu', hidden: true });
+    this.btn = h('button', { class: 'btn quick-btn', onclick: (e) => { e.stopPropagation(); this.toggle(); } }, '💬 快發');
+    this.el = h('div', { class: 'quick-wrap' }, this.btn, this.menu);
+    this.onDocClick = (e) => { if (!this.el.contains(e.target)) this.close(); };
+    document.addEventListener('click', this.onDocClick);
+    this.offQuick = on('quick', (m) => this.show(m));
+  }
+
+  toggle() {
+    if (!this.menu.hidden) return this.close();
+    const msgs = state.quickMessages || [];
+    this.menu.replaceChildren(...msgs.map((text, idx) => h('button', { class: 'quick-item', onclick: () => this.send(idx) }, text)));
+    this.menu.hidden = false;
+  }
+
+  close() {
+    this.menu.hidden = true;
+  }
+
+  async send(idx) {
+    this.close();
+    await act('quick', { idx });
+  }
+
+  show(m) {
+    const el = h('div', { class: 'quick-msg' },
+      h('div', { class: 'quick-from' }, m.from),
+      h('div', { class: 'quick-text' }, m.text));
+    this.layer.append(el);
+    while (this.layer.children.length > 3) this.layer.firstChild.remove();
+    sound.pop();
+    setTimeout(() => el.remove(), 3200);
+  }
+
+  destroy() {
+    document.removeEventListener('click', this.onDocClick);
+    this.offQuick();
+  }
+}
+
+// ---------- 籌碼飛行動畫 ----------
+// 在桌面（felt）上加一層，籌碼從一個位置飛到另一個位置；座標以 felt 左上角為原點（px）
+export class ChipFx {
+  constructor(felt) {
+    this.felt = felt;
+    this.layer = h('div', { class: 'fx-layer' });
+    felt.append(this.layer);
+  }
+
+  // 元素中心點（相對 felt 的內框；felt 有木頭邊框，要扣掉邊框寬度）
+  pointOf(el) {
+    if (!el) return null;
+    const f = this.felt.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    if (!r.width && !r.height) return null;
+    return {
+      x: r.left - f.left - this.felt.clientLeft + r.width / 2,
+      y: r.top - f.top - this.felt.clientTop + r.height / 2,
+    };
+  }
+
+  fly(from, to, { count = 3, delay = 0, duration = 420 } = {}) {
+    if (!from || !to || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for (let k = 0; k < count; k++) {
+      const chip = h('span', { class: 'chip-icon flying' });
+      this.layer.append(chip);
+      const jx = (Math.random() - 0.5) * 14;
+      const jy = (Math.random() - 0.5) * 10;
+      const at = (p, dx = 0, dy = 0) => `translate(${p.x + dx}px, ${p.y + dy}px) translate(-50%, -50%)`;
+      const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 - 24 }; // 稍微拋起來
+      const anim = chip.animate([
+        { transform: at(from, jx, jy) + ' scale(.8)', opacity: 0 },
+        { transform: at(mid, jx, jy) + ' scale(1.15)', opacity: 1, offset: 0.45 },
+        { transform: at(to, jx / 2, jy / 2) + ' scale(1)', opacity: 1, offset: 0.9 },
+        { transform: at(to, jx / 2, jy / 2) + ' scale(.9)', opacity: 0 },
+      ], { duration, delay: delay + k * 60, easing: 'ease-out', fill: 'both' });
+      anim.onfinish = () => chip.remove();
+      anim.oncancel = () => chip.remove();
+    }
+  }
+}
+
+// 依金額決定飛幾顆籌碼（越多錢越多顆）
+export function chipCount(amount, unit) {
+  const ratio = Math.max(1, amount / Math.max(1, unit));
+  return Math.min(7, 2 + Math.floor(Math.log2(ratio)));
 }
 
 // 計時條：依伺服器 deadline 更新寬度

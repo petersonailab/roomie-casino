@@ -171,11 +171,12 @@ export const sound = {
     } catch { /* 瀏覽器不支援就算了 */ }
   },
   turn() { this.tone(660, 0.12, 'triangle', 0.15); this.tone(880, 0.18, 'triangle', 0.15, 0.13); },
-  chip() { this.tone(1800, 0.05, 'square', 0.04); this.tone(2400, 0.04, 'square', 0.03, 0.04); },
+  chip(delay = 0) { this.tone(1800, 0.05, 'square', 0.04, delay); this.tone(2400, 0.04, 'square', 0.03, delay + 0.04); },
   card(delay = 0) { this.tone(320, 0.06, 'sawtooth', 0.03, delay); },
   flip(delay = 0) { this.tone(520, 0.05, 'triangle', 0.05, delay); this.tone(780, 0.05, 'triangle', 0.04, delay + 0.05); },
   win() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.12, i * 0.1)); },
   fold() { this.tone(200, 0.12, 'sine', 0.08); },
+  pop() { this.tone(880, 0.07, 'sine', 0.1); this.tone(1320, 0.09, 'sine', 0.08, 0.06); },
   error() { this.tone(160, 0.2, 'square', 0.05); },
 };
 

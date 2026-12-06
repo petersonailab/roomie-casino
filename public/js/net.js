@@ -39,7 +39,11 @@ export async function act(event, data) {
 }
 
 socket.on('me', (me) => { clock.sync(me.serverNow); state.me = me; fire('me', me); });
-socket.on('hello', (info) => { if (info && info.startingCash) state.startingCash = info.startingCash; fire('hello', info); });
+socket.on('hello', (info) => {
+  if (info && info.startingCash) state.startingCash = info.startingCash;
+  if (info && info.quickMessages) state.quickMessages = info.quickMessages;
+  fire('hello', info);
+});
 socket.on('lobby', (lobby) => {
   state.lobby = lobby;
   if (lobby.startingCash) state.startingCash = lobby.startingCash;
@@ -47,4 +51,5 @@ socket.on('lobby', (lobby) => {
 });
 socket.on('table', (t) => { state.table = t; fire('table', t); });
 socket.on('chat', (m) => fire('chat', m));
+socket.on('quick', (m) => fire('quick', m));
 socket.on('notice', (n) => toast(n.text, n.kind || 'warn', 5000));

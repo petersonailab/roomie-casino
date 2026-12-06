@@ -1,7 +1,7 @@
 // 大老二桌面
 import { h, fmt, cardEl, flipIn, cardText, sound, clock, confirmBox, toast, notifyTurn } from './util.js';
 import { state, act } from './net.js';
-import { chipsDialog, SidePanel, timerPercent } from './common.js';
+import { chipsDialog, SidePanel, QuickChat, ChipFx, chipCount, timerPercent } from './common.js';
 
 const R = window.BigTwoRules;
 const POSITIONS = { 2: ['bottom', 'top'], 3: ['bottom', 'right', 'left'], 4: ['bottom', 'right', 'top', 'left'] };
@@ -31,14 +31,18 @@ export class BigTwoView {
     this.seatsEl = h('div', { class: 'b2-seats' });
     this.centerEl = h('div', { class: 'b2-center' });
     this.handArea = h('div', { class: 'b2-hand-area' });
+    this.felt = h('div', { class: 'felt bigtwo-felt' },
+      h('div', { class: 'felt-logo' }, '大老二'),
+      this.centerEl, this.seatsEl);
+    this.fx = new ChipFx(this.felt);
+    this.quick = new QuickChat(this.felt);
     this.el = h('div', { class: 'table-page' },
       h('div', { class: 'table-main' },
         h('div', { class: 'table-header' },
           h('button', { class: 'btn ghost small', onclick: () => this.leave() }, '← 大廳'),
-          this.title),
-        h('div', { class: 'felt-wrap' }, this.felt = h('div', { class: 'felt bigtwo-felt' },
-          h('div', { class: 'felt-logo' }, '大老二'),
-          this.centerEl, this.seatsEl)),
+          this.title,
+          this.quick.el),
+        h('div', { class: 'felt-wrap' }, this.felt),
         this.handArea),
       this.side.el);
     this.container.replaceChildren(this.el);
@@ -62,6 +66,7 @@ export class BigTwoView {
     clearInterval(this.timer);
     clearTimeout(this.autoReadyTimer);
     this.side.destroy();
+    this.quick.destroy();
   }
 
   get opts() {
@@ -105,10 +110,22 @@ export class BigTwoView {
       for (const c of [...this.selected]) if (!hand.has(c)) this.selected.delete(c);
     } else this.selected.clear();
 
+    // 剛看完一局結束：輸家的籌碼飛向贏家
+    const justEnded = !g && t.results && this.prevGameId === t.results.gameId;
+
     this.renderSeats(t);
     this.renderCenter(t);
     this.renderHand(t);
     this.side.updateLog(t.log);
+
+    if (justEnded) {
+      const box = (i) => this.fx.pointOf(this.seatsEl.querySelector(`.b2-seat[data-seat="${i}"] .seat-box`));
+      const r = t.results;
+      r.losers.forEach((l, k) => {
+        if (l.pay > 0) this.fx.fly(box(l.seat), box(r.winner.seat), { count: chipCount(l.pay, t.settings.stake * 3), delay: 300 + k * 200, duration: 700 });
+      });
+      [0.3, 0.45, 0.6].forEach((d) => sound.chip(d));
+    }
 
     this.prevGameId = g ? g.id : null;
     this.prevTurn = g ? g.turn : null;
@@ -155,7 +172,7 @@ export class BigTwoView {
       if (!isMe && p.inGame) {
         for (let k = 0; k < Math.min(p.cardCount, 13); k++) backs.push(h('div', { class: 'card back xs' }));
       }
-      out.push(h('div', { class: `b2-seat pos-${pos} ${isTurn ? 'active' : ''} ${isMe ? 'me' : ''} ${p.ready && !g ? 'ready' : ''}` },
+      out.push(h('div', { class: `b2-seat pos-${pos} ${isTurn ? 'active' : ''} ${isMe ? 'me' : ''} ${p.ready && !g ? 'ready' : ''}`, dataset: { seat: i } },
         h('div', { class: 'seat-box' },
           h('div', { class: 'avatar' }, p.name.slice(0, 1).toUpperCase()),
           h('div', { class: 'seat-info' },

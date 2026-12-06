@@ -1,7 +1,7 @@
 // 德州撲克桌面
 import { h, fmt, cardEl, flipIn, sound, clock, confirmBox, toast, notifyTurn } from './util.js';
 import { state, act } from './net.js';
-import { chipsDialog, SidePanel, timerPercent } from './common.js';
+import { chipsDialog, SidePanel, QuickChat, ChipFx, chipCount, timerPercent } from './common.js';
 
 export class HoldemView {
   constructor(container, roomId) {
@@ -33,11 +33,14 @@ export class HoldemView {
       h('div', { class: 'felt-logo' }, '室友賭場'),
       h('div', { class: 'center' }, this.stageEl, this.boardEl, this.potEl, this.resultEl),
       this.seatsEl);
+    this.fx = new ChipFx(this.felt);
+    this.quick = new QuickChat(this.felt);
     this.el = h('div', { class: 'table-page' },
       h('div', { class: 'table-main' },
         h('div', { class: 'table-header' },
           h('button', { class: 'btn ghost small', onclick: () => this.leave() }, '← 大廳'),
-          this.title),
+          this.title,
+          this.quick.el),
         h('div', { class: 'felt-wrap' }, this.felt),
         this.actionBar),
       this.side.el);
@@ -60,6 +63,7 @@ export class HoldemView {
     window.removeEventListener('resize', this.onResize);
     clearInterval(this.timer);
     this.side.destroy();
+    this.quick.destroy();
   }
 
   // ---------------- 更新 ----------------
@@ -103,12 +107,30 @@ export class HoldemView {
       const won = hd.results.pots.some((p) => p.winners.some((w) => w.seat === t.me.seat));
       if (won) sound.win();
     }
-    this.hadResults = !!(hd && hd.results);
+    // 籌碼動畫需要「上一次」的狀態與桌上下注的位置（重繪前先記下來）
+    const prev = this.snap;
+    const oldBets = new Map();
+    for (const el of this.seatsEl.querySelectorAll('.bet-chip')) oldBets.set(Number(el.dataset.seat), this.fx.pointOf(el));
+    const sameStreet = prev && hd && prev.handId === hd.id && prev.stage === hd.stage;
+    this.newBets = new Set();
+    if (prev && hd) {
+      t.seats.forEach((p, i) => {
+        if (p && p.bet > (sameStreet ? prev.bets[i] || 0 : 0)) this.newBets.add(i);
+      });
+    }
 
     this.renderSeats(t);
     this.renderCenter(t);
     this.renderActions(t);
     this.side.updateLog(t.log);
+    this.animateChips(t, prev, oldBets);
+    this.newBets = new Set(); // 只播一次（視窗縮放重繪時不重播）
+    this.hadResults = !!(hd && hd.results);
+    this.snap = {
+      handId: hd ? hd.id : null,
+      stage: hd ? hd.stage : null,
+      bets: t.seats.map((p) => (p ? p.bet : 0)),
+    };
 
     this.prevHandId = hd ? hd.id : null;
     this.prevBoardLen = hd ? hd.board.length : 0;
@@ -130,6 +152,38 @@ export class HoldemView {
     setTimeout(() => act('holdem:action', { type: action }), 350);
   }
 
+  // 推籌碼動畫：下注時從座位推到桌上；一輪結束收進底池；結算時底池飛向贏家
+  animateChips(t, prev, oldBets) {
+    const hd = t.hand;
+    if (!prev || !hd) return;
+    const unit = t.settings.bb;
+    const seatBox = (i) => this.fx.pointOf(this.seatsEl.querySelector(`.seat[data-seat="${i}"] .seat-box`));
+    const pot = this.fx.pointOf(this.potEl);
+    // 1. 下注 / 跟注 / 盲注
+    for (const i of this.newBets) {
+      const p = t.seats[i];
+      const before = prev.handId === hd.id && prev.stage === hd.stage ? prev.bets[i] || 0 : 0;
+      const to = this.fx.pointOf(this.seatsEl.querySelector(`.bet-chip[data-seat="${i}"]`));
+      this.fx.fly(seatBox(i), to, { count: chipCount(p.bet - before, unit) });
+    }
+    // 2. 一輪下注結束（換街、全下發牌、結算）時，桌上的注收進底池
+    const collected = prev.handId === hd.id && oldBets.size > 0 && t.seats.every((p) => !p || p.bet === 0);
+    if (collected) {
+      for (const [i, from] of oldBets) this.fx.fly(from, pot, { count: chipCount(prev.bets[i] || unit, unit), duration: 380 });
+      sound.chip();
+    }
+    // 3. 結算：底池的籌碼飛向贏家
+    if (hd.results && !this.hadResults) {
+      const delay = collected ? 450 : 150;
+      for (const potInfo of hd.results.pots) {
+        for (const w of potInfo.winners) {
+          this.fx.fly(pot, seatBox(w.seat), { count: chipCount(w.amount, unit) + 2, delay, duration: 650 });
+        }
+      }
+      [0, 0.12, 0.24].forEach((d) => sound.chip(delay / 1000 + d));
+    }
+  }
+
   seatPos(rel, n, rx, ry) {
     const ang = (Math.PI / 2) + rel * (2 * Math.PI / n);
     return { x: 50 + rx * Math.cos(ang), y: 50 + ry * Math.sin(ang) };
@@ -148,11 +202,14 @@ export class HoldemView {
     // 手機直式：桌子變成直的橢圓，座位半徑跟著調整
     const portrait = this.felt.clientHeight > this.felt.clientWidth;
     this.felt.classList.toggle('portrait', portrait);
-    const [rx, ry, bx, by] = portrait ? [40, 44, 25, 29] : [44, 41, 27, 23];
+    const [rx, ry] = portrait ? [40, 44] : [44, 41];
     const frag = [];
     t.seats.forEach((p, i) => {
       const rel = (i - anchor + n) % n;
       const pos = this.seatPos(rel, n, rx, ry);
+      // 正上方的座位：牌放在名牌下方（朝桌子中央），下注籌碼要再往中央一點
+      const top = pos.y < 25;
+      const [bx, by] = portrait ? [25, 29] : [33, top ? 19 : 24];
       const betPos = this.seatPos(rel, n, bx, by);
       const style = { left: pos.x + '%', top: pos.y + '%' };
       if (!p) {
@@ -165,7 +222,7 @@ export class HoldemView {
       const active = hd && hd.toAct === i;
       const won = winners.get(i);
       const cls = ['seat', isMe && 'me', active && 'active', p.folded && 'folded', p.allIn && 'allin',
-        (p.sittingOut || p.busted) && 'away', won && 'winner', rel === 0 && 'bottom'].filter(Boolean).join(' ');
+        (p.sittingOut || p.busted) && 'away', won && 'winner', rel === 0 && 'bottom', top && 'top'].filter(Boolean).join(' ');
       let status = p.lastAction || '';
       if (p.busted) status = '籌碼用完';
       else if (p.sittingOut) status = '暫離';
@@ -182,7 +239,7 @@ export class HoldemView {
           if (bestCards.has(c)) el.classList.add('best');
           return el;
         }));
-      frag.push(h('div', { class: cls, style },
+      frag.push(h('div', { class: cls, style, dataset: { seat: i } },
         cards,
         h('div', { class: 'seat-box' },
           h('div', { class: 'avatar' }, p.name.slice(0, 1).toUpperCase()),
@@ -194,13 +251,27 @@ export class HoldemView {
         status ? h('div', { class: `seat-status ${won ? 'won' : ''}` }, status) : null,
         p.revealed && p.handDesc && hd && hd.stage === 'showdown' ? h('div', { class: 'seat-hand' }, p.handDesc) : null));
       if (p.bet > 0) {
-        frag.push(h('div', { class: 'bet-chip', style: { left: betPos.x + '%', top: betPos.y + '%' } },
+        // 新下的注：等飛過去的籌碼落地後才顯示金額
+        const late = this.newBets && this.newBets.has(i) ? 'late' : '';
+        frag.push(h('div', { class: `bet-chip ${late} ${rel === 0 ? 'bottom-bet' : ''}`, style: { left: betPos.x + '%', top: betPos.y + '%' }, dataset: { seat: i } },
           h('span', { class: 'chip-icon' }), fmt(p.bet),
           p.isSB && hd && hd.stage === 'preflop' ? h('small', {}, ' SB') : null,
           p.isBB && hd && hd.stage === 'preflop' ? h('small', {}, ' BB') : null));
       }
     });
     this.seatsEl.replaceChildren(...frag);
+    if (!portrait) this.placeBottomBet();
+  }
+
+  // 正下方座位的下注籌碼放在自己手牌的右邊（放大後的手牌會擋住原本的位置）
+  placeBottomBet() {
+    const chip = this.seatsEl.querySelector('.bet-chip.bottom-bet');
+    const cards = this.seatsEl.querySelector('.seat.bottom .seat-cards');
+    if (!chip || !cards || !cards.children.length) return;
+    const f = this.felt.getBoundingClientRect();
+    const c = cards.getBoundingClientRect();
+    chip.style.left = `${c.right - f.left - this.felt.clientLeft + 14 + chip.offsetWidth / 2}px`;
+    chip.style.top = `${c.top - f.top - this.felt.clientTop + c.height * 0.4}px`;
   }
 
   renderCenter(t) {
@@ -326,7 +397,7 @@ export class HoldemView {
       const max = me.maxRaiseTo;
       const isBet = hd.currentBet === 0;
       const input = h('input', { type: 'number', min, max, step: 1, value: min, inputmode: 'numeric', class: 'raise-input' });
-      const range = h('input', { type: 'range', min, max, step: Math.max(1, Math.floor(bb / 10)), value: min });
+      const range = h('input', { type: 'range', class: 'raise-range', min, max, step: Math.max(1, Math.floor(bb / 10)), value: min });
       const raiseBtn = h('button', { class: 'btn primary' });
       const label = () => {
         const v = Number(input.value);
@@ -348,13 +419,13 @@ export class HoldemView {
       });
       label();
       const potAfterCall = hd.totalPot + me.toCall;
-      const preset = (txt, frac) => h('button', { class: 'btn small ghost', onclick: () => set(hd.currentBet + potAfterCall * frac) }, txt);
+      const preset = (txt, frac) => h('button', { class: 'btn ghost preset', onclick: () => set(hd.currentBet + potAfterCall * frac) }, txt);
       raiseBox = h('div', { class: 'raise-box' },
         h('div', { class: 'presets' },
-          h('button', { class: 'btn small ghost', onclick: () => set(min) }, '最小'),
+          h('button', { class: 'btn ghost preset', onclick: () => set(min) }, '最小'),
           preset('½池', 0.5), preset('¾池', 0.75), preset('1池', 1),
-          isBet || hd.stage !== 'preflop' ? null : h('button', { class: 'btn small ghost', onclick: () => set(bb * 3) }, '3BB'),
-          h('button', { class: 'btn small ghost', onclick: () => set(max) }, 'All-in')),
+          isBet || hd.stage !== 'preflop' ? null : h('button', { class: 'btn ghost preset', onclick: () => set(bb * 3) }, '3BB'),
+          h('button', { class: 'btn ghost preset', onclick: () => set(max) }, 'All-in')),
         h('div', { class: 'raise-row' }, range, input, raiseBtn));
     } else if (me.toCall < me.stack && !me.canCheck) {
       raiseBox = h('div', { class: 'muted small' }, '（不足額加注，不能再加注）');

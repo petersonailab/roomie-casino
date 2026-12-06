@@ -94,3 +94,44 @@ test('連線：註冊、入座、手牌保密、斷線重連、資金守恆', as
     await new Promise((r) => app.close(r));
   }
 });
+
+test('快發訊息：同房間的人都收到、只能用預設句子、有冷卻時間', async () => {
+  const dataFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'casino-')), 'db.json');
+  const app = createApp({ dataFile, port: 0, quiet: true });
+  const port = await new Promise((r) => app.listen(r));
+  const config = require('../server/config');
+  const a = client(port);
+  const b = client(port);
+  const c = client(port); // 在另一個房間，不應該收到
+  try {
+    const hello = await a.next('hello');
+    assert.deepStrictEqual(hello.quickMessages, config.QUICK_MESSAGES);
+    await a.req('auth:register', { username: 'Amy', password: '1234' });
+    await b.req('auth:register', { username: 'Ben', password: '1234' });
+    await c.req('auth:register', { username: 'Cat', password: '1234' });
+    await a.req('room:join', { roomId: 'r1' });
+    await b.req('room:join', { roomId: 'r1' });
+    await c.req('room:join', { roomId: 'r3' });
+    let leaked = false;
+    c.on('quick', () => { leaked = true; });
+    const got = b.next('quick');
+    const mine = a.next('quick');
+    await a.req('quick', { idx: 0 });
+    const m = await got;
+    assert.strictEqual(m.from, 'Amy');
+    assert.strictEqual(m.text, config.QUICK_MESSAGES[0]);
+    assert.strictEqual((await mine).text, config.QUICK_MESSAGES[0], '自己也看得到');
+    await assert.rejects(a.req('quick', { idx: 1 }), /太快/);
+    await assert.rejects(b.req('quick', { idx: 999 }), /沒有這句話/);
+    await assert.rejects(b.req('quick', { idx: '<b>hi</b>' }), /沒有這句話/);
+    await new Promise((r) => setTimeout(r, config.QUICK_COOLDOWN_MS + 100));
+    await a.req('quick', { idx: 2 });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.strictEqual(leaked, false, '其他房間收不到');
+  } finally {
+    a.disconnect();
+    b.disconnect();
+    c.disconnect();
+    await new Promise((r) => app.close(r));
+  }
+});
