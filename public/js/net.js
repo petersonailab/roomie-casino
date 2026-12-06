@@ -2,7 +2,7 @@
 import { toast, sound, clock } from './util.js';
 
 export const socket = io({ transports: ['websocket', 'polling'] });
-export const state = { me: null, lobby: null, table: null };
+export const state = { me: null, lobby: null, table: null, startingCash: 5_000_000 };
 
 const listeners = new Map();
 export function on(evt, fn) {
@@ -39,7 +39,12 @@ export async function act(event, data) {
 }
 
 socket.on('me', (me) => { clock.sync(me.serverNow); state.me = me; fire('me', me); });
-socket.on('lobby', (lobby) => { state.lobby = lobby; fire('lobby', lobby); });
+socket.on('hello', (info) => { if (info && info.startingCash) state.startingCash = info.startingCash; fire('hello', info); });
+socket.on('lobby', (lobby) => {
+  state.lobby = lobby;
+  if (lobby.startingCash) state.startingCash = lobby.startingCash;
+  fire('lobby', lobby);
+});
 socket.on('table', (t) => { state.table = t; fire('table', t); });
 socket.on('chat', (m) => fire('chat', m));
 socket.on('notice', (n) => toast(n.text, n.kind || 'warn', 5000));

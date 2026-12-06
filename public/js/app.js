@@ -8,6 +8,7 @@ const appEl = $('#app');
 let shell = null; // { main, pills }
 let currentView = null; // { update?, destroy? }
 let currentRoute = null;
+let offHello = null;
 
 // ---------------- 連線 / 登入 ----------------
 socket.on('connect', async () => {
@@ -34,14 +35,19 @@ function renderAuth() {
   const submit = h('button', { class: 'btn primary big', type: 'submit' }, '登入');
   const tabLogin = h('button', { type: 'button', class: 'tab active' }, '登入');
   const tabReg = h('button', { type: 'button', class: 'tab' }, '註冊新帳號');
-  const note = h('p', { class: 'muted small' }, '還沒有帳號？切到「註冊新帳號」，每人開戶送 1,000,000 元！');
+  const note = h('p', { class: 'muted small' });
   const setMode = (m) => {
     mode = m;
+    const cash = fmt(state.startingCash);
+    note.textContent = `還沒有帳號？切到「註冊新帳號」，每人開戶送 ${cash} 元！`;
     tabLogin.classList.toggle('active', m === 'login');
     tabReg.classList.toggle('active', m === 'register');
-    submit.textContent = m === 'login' ? '登入' : '註冊並領取 1,000,000';
+    submit.textContent = m === 'login' ? '登入' : `註冊並領取 ${cash}`;
     pass.autocomplete = m === 'login' ? 'current-password' : 'new-password';
   };
+  setMode('login');
+  if (offHello) offHello();
+  offHello = on('hello', () => setMode(mode)); // 伺服器告知實際的開戶金額
   tabLogin.onclick = () => setMode('login');
   tabReg.onclick = () => setMode('register');
   const form = h('form', {
@@ -53,7 +59,7 @@ function renderAuth() {
         const res = await send(mode === 'login' ? 'auth:login' : 'auth:register', { username: user.value, password: pass.value });
         localStorage.setItem('token', res.token);
         state.me = res.user;
-        if (mode === 'register') toast('開戶成功！已獲得 1,000,000 元', 'success');
+        if (mode === 'register') toast(`開戶成功！已獲得 ${fmt(state.startingCash)} 元`, 'success');
         if (!location.hash || location.hash === '#/') location.hash = '#/lobby';
         route(true);
       } catch (err) {
@@ -329,7 +335,7 @@ class BankView {
       this.exSummary,
       h('div', { class: 'row' }, this.exAmount),
       h('div', { class: 'row gap wrap' },
-        quick('10萬', () => 100000), quick('50萬', () => 500000), quick('100萬', () => 1000000),
+        quick('50萬', () => 500000), quick('100萬', () => 1000000), quick('500萬', () => 5000000),
         quick('全部現金', () => state.me.cash), quick('全部籌碼', () => state.me.chips)),
       h('div', { class: 'row gap' },
         h('button', { class: 'btn success', onclick: () => this.exchange('buy') }, '現金 → 籌碼'),
@@ -497,7 +503,7 @@ class RulesView {
     const sec = (title, ...items) => h('div', { class: 'panel rules' }, h('h3', {}, title), h('ul', {}, items.map((x) => h('li', {}, x))));
     main.replaceChildren(h('div', { class: 'rules-page' },
       sec('💰 經濟系統',
-        '每位玩家註冊時獲得 1,000,000 元現金。',
+        `每位玩家註冊時獲得 ${fmt(state.startingCash)} 元現金。`,
         '到「銀行」把現金兌換成籌碼（1:1），入座時從籌碼帶入「買入金額」。',
         '離座時桌上籌碼會退回你的籌碼帳戶，可以再兌回現金。',
         '若伺服器關閉，桌上籌碼會在下次啟動時自動退回，不會消失。',

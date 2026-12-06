@@ -56,24 +56,33 @@ class Store extends EventEmitter {
   }
 
   loadData(raw) {
-    let refunded = false;
+    let changed = false;
     for (const u of (raw && raw.users) || []) {
+      u.loans = u.loans || [];
+      u.txs = u.txs || [];
+      u.stats = Object.assign(this.blankStats(), u.stats || {});
       // 伺服器重啟時，把桌上籌碼退回玩家的籌碼帳戶
       if (u.atTable > 0) {
         u.chips += u.atTable;
         this.addTx(u, 'refund', u.atTable, '伺服器重啟，桌上籌碼退回');
-        refunded = true;
+        changed = true;
       }
       u.atTable = 0;
-      u.loans = u.loans || [];
-      u.txs = u.txs || [];
-      u.stats = Object.assign(this.blankStats(), u.stats || {});
+      // 初始資金調高時補發差額（舊帳號沒有 startGrant 欄位，當初拿到的是 1,000,000）
+      const granted = u.startGrant ?? 1_000_000;
+      if (granted < config.STARTING_CASH) {
+        const diff = config.STARTING_CASH - granted;
+        u.cash += diff;
+        u.startGrant = config.STARTING_CASH;
+        this.addTx(u, 'bonus', diff, `開戶金調高為 ${config.STARTING_CASH.toLocaleString()}，補發差額`);
+        changed = true;
+      }
       this.users.set(u.id, u);
       this.byName.set(u.username.toLowerCase(), u.id);
       for (const t of u.tokens || []) this.tokens.set(t, u.id);
     }
     this.loaded = true;
-    if (refunded) this.markDirty();
+    if (changed) this.markDirty();
   }
 
   markDirty() {
@@ -165,6 +174,7 @@ class Store extends EventEmitter {
       salt,
       pass: this.hash(password, salt),
       cash: config.STARTING_CASH,
+      startGrant: config.STARTING_CASH,
       chips: 0,
       atTable: 0,
       loans: [],

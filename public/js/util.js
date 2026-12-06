@@ -123,6 +123,28 @@ export function cardEl(code, extra = '') {
     h('span', { class: 'c-big' }, SUIT[code[1]]));
 }
 
+// ---------- 翻牌動畫 ----------
+// 每張牌第一次以正面出現時翻一次（牌背 → 正面）。記住開始時間，
+// 畫面重繪時用負的 animation-delay 接續播放，不會重頭再翻或突然跳掉。
+export const FLIP_MS = 520;
+const flips = new Map(); // key -> 開始翻的時間
+export function flipIn(el, key, delay = 0) {
+  if (!el || !key) return el;
+  const now = performance.now();
+  let start = flips.get(key);
+  if (start === undefined) {
+    start = now + delay;
+    flips.set(key, start);
+    if (flips.size > 600) {
+      for (const [k, t] of flips) if (now - t > 60_000) flips.delete(k);
+    }
+  }
+  if (now - start >= FLIP_MS) return el; // 已經翻完
+  el.classList.add('flip');
+  el.style.setProperty('--fd', `${Math.round(start - now)}ms`);
+  return el;
+}
+
 // ---------- 音效（Web Audio 合成，不需要音檔） ----------
 let ctx = null;
 export const sound = {
@@ -150,7 +172,8 @@ export const sound = {
   },
   turn() { this.tone(660, 0.12, 'triangle', 0.15); this.tone(880, 0.18, 'triangle', 0.15, 0.13); },
   chip() { this.tone(1800, 0.05, 'square', 0.04); this.tone(2400, 0.04, 'square', 0.03, 0.04); },
-  card() { this.tone(320, 0.06, 'sawtooth', 0.03); },
+  card(delay = 0) { this.tone(320, 0.06, 'sawtooth', 0.03, delay); },
+  flip(delay = 0) { this.tone(520, 0.05, 'triangle', 0.05, delay); this.tone(780, 0.05, 'triangle', 0.04, delay + 0.05); },
   win() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.12, i * 0.1)); },
   fold() { this.tone(200, 0.12, 'sine', 0.08); },
   error() { this.tone(160, 0.2, 'square', 0.05); },

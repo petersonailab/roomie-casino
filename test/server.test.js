@@ -66,7 +66,7 @@ test('連線：註冊、入座、手牌保密、斷線重連、資金守恆', as
     const total = [...app.store.users.values()].reduce((s, u) => s + u.cash + u.chips, 0);
     const seated = app.rooms.get('r1').seatedCount();
     assert.strictEqual(seated, 0);
-    assert.strictEqual(total, 2_000_000);
+    assert.strictEqual(total, 2 * require('../server/config').STARTING_CASH);
 
     // ---- 大老二：別人的手牌看不到 ----
     await a.req('room:join', { roomId: 'r3' });

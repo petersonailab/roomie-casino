@@ -1,5 +1,5 @@
 // 德州撲克桌面
-import { h, fmt, cardEl, sound, clock, confirmBox, toast, notifyTurn } from './util.js';
+import { h, fmt, cardEl, flipIn, sound, clock, confirmBox, toast, notifyTurn } from './util.js';
 import { state, act } from './net.js';
 import { chipsDialog, SidePanel, timerPercent } from './common.js';
 
@@ -75,10 +75,20 @@ export class HoldemView {
     // 音效與預先動作重設
     if (hd && hd.id !== this.prevHandId) {
       this.pre = { checkFold: false, check: false, callAny: false };
-      if (t.me && t.seats[t.me.seat]?.inHand) sound.card();
+      if (t.me && t.seats[t.me.seat]?.inHand) {
+        sound.card();
+        sound.flip(0.25);
+        sound.flip(0.41);
+      }
       this.prevBoardLen = 0;
+      this.prevRevealed = 0;
     }
-    if (hd && hd.board.length > this.prevBoardLen && hd.id === this.prevHandId) sound.card();
+    if (hd && hd.board.length > this.prevBoardLen && hd.id === this.prevHandId) {
+      for (let k = 0; k < hd.board.length - this.prevBoardLen; k++) sound.flip(k * 0.18);
+    }
+    const revealed = t.seats.filter((p) => p && p.revealed).length;
+    if (hd && revealed > (this.prevRevealed || 0)) sound.flip();
+    this.prevRevealed = revealed;
     if (hd && this.prevBet !== null && hd.currentBet !== this.prevBet && hd.id === this.prevHandId) {
       sound.chip();
       this.pre.check = false; // 有人下注後取消「自動過牌」
@@ -162,10 +172,14 @@ export class HoldemView {
       if (p.leaving) status = '離座中';
       if (won) status = `+${fmt(won)}`;
       const online = p.online !== false;
+      const size = isMe ? 'md' : 'sm';
       const cards = h('div', { class: 'seat-cards' },
-        p.cards.map((c) => {
-          const el = cardEl(c, `${isMe ? 'md' : 'sm'} ${newHand ? 'deal' : ''}`);
-          if (c && bestCards.has(c)) el.classList.add('best');
+        p.cards.map((c, k) => {
+          if (!c) return cardEl(null, `${size} ${newHand ? 'deal' : ''}`); // 對手的牌背：發牌滑入
+          const el = cardEl(c, size);
+          // 自己的底牌發完後依序翻開；對手的牌在攤牌時翻開
+          flipIn(el, `h${hd ? hd.id : 0}:${i}:${c}`, (isMe ? 250 : 0) + k * 160);
+          if (bestCards.has(c)) el.classList.add('best');
           return el;
         }));
       frag.push(h('div', { class: cls, style },
@@ -196,7 +210,9 @@ export class HoldemView {
     for (let i = 0; i < 5; i++) {
       const c = hd && hd.board[i];
       if (c) {
-        const el = cardEl(c, `lg ${i >= this.prevBoardLen || hd.id !== this.prevHandId ? 'deal' : ''}`);
+        const el = cardEl(c, 'lg');
+        // 新發的公牌依序翻開（翻牌圈三張間隔 0.18 秒）
+        flipIn(el, `b${hd.id}:${c}`, Math.max(0, i - this.prevBoardLen) * 180);
         if (bestCards.has(c)) el.classList.add('best');
         slots.push(el);
       } else slots.push(h('div', { class: 'card slot lg' }));

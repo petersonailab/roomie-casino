@@ -1,5 +1,5 @@
 // 大老二桌面
-import { h, fmt, cardEl, cardText, sound, clock, confirmBox, toast, notifyTurn } from './util.js';
+import { h, fmt, cardEl, flipIn, cardText, sound, clock, confirmBox, toast, notifyTurn } from './util.js';
 import { state, act } from './net.js';
 import { chipsDialog, SidePanel, timerPercent } from './common.js';
 
@@ -80,11 +80,14 @@ export class BigTwoView {
     if (g && g.id !== this.prevGameId) {
       this.selected.clear();
       this.hintIdx = -1;
-      if (t.me && t.me.inGame) sound.card();
+      if (t.me && t.me.inGame) {
+        sound.card();
+        for (let k = 0; k < 5; k++) sound.flip(0.1 + k * 0.12);
+      }
     }
     if (g && g.trick.length !== this.prevTrickLen && g.trick.length && g.id === this.prevGameId) {
       const last = g.trick[g.trick.length - 1];
-      if (!last.pass) sound.card();
+      if (!last.pass) last.cards.forEach((c, k) => sound.flip(k * 0.09));
     }
     if (t.me && t.me.myTurn && (this.prevTurn !== g.turn || this.prevTrickLen !== g.trick.length)) {
       if (this.prevTurn !== g.turn) { sound.turn(); notifyTurn(); }
@@ -176,7 +179,7 @@ export class BigTwoView {
       const parts = [];
       if (g.lastPlay) {
         parts.push(h('div', { class: 'b2-last' },
-          h('div', { class: 'b2-cards' }, g.lastPlay.cards.map((c) => cardEl(c, 'md'))),
+          h('div', { class: 'b2-cards' }, g.lastPlay.cards.map((c, k) => flipIn(cardEl(c, 'lg'), `p${g.id}:${c}`, k * 90))),
           h('div', { class: 'b2-label' }, h('b', {}, nameOf(g.lastPlay.seat)), ` 出 ${g.lastPlay.name}`)));
       } else {
         parts.push(h('div', { class: 'b2-free' }, `${nameOf(g.turn)} 自由出牌`,
@@ -197,7 +200,7 @@ export class BigTwoView {
           h('span', { class: 'res-name' }, l.name),
           h('span', {}, `剩 ${l.left} 張${l.mult > 1 ? ` ×${l.mult}` : ''}`),
           h('span', { class: 'neg' }, `-${fmt(l.pay)}`),
-          h('div', { class: 'res-cards' }, l.hand.map((c) => cardEl(c, 'xs face')))))));
+          h('div', { class: 'res-cards' }, l.hand.map((c, k) => flipIn(cardEl(c, 'sm'), `r${r.gameId}:${c}`, k * 50)))))));
     }
     const seated = t.seats.filter(Boolean);
     const ready = seated.filter((p) => p.ready).length;
@@ -253,8 +256,9 @@ export class BigTwoView {
     }
 
     // 手牌
-    const cards = this.sortedHand(me.hand).map((c) => {
+    const cards = this.sortedHand(me.hand).map((c, k) => {
       const el = cardEl(c, `hand ${this.selected.has(c) ? 'selected' : ''} ${g.mustInclude === c && me.myTurn ? 'must' : ''}`);
+      flipIn(el, `d${g.id}:${c}`, 150 + k * 45); // 發牌時由左到右依序翻開
       el.addEventListener('click', () => {
         if (this.selected.has(c)) this.selected.delete(c);
         else this.selected.add(c);

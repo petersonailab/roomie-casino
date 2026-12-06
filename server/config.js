@@ -6,7 +6,8 @@ module.exports = {
   DATA_FILE: process.env.DATA_FILE || require('path').join(__dirname, '..', 'data', 'db.json'),
 
   // 經濟系統
-  STARTING_CASH: 1_000_000, // 每位玩家初始資金
+  // 每位玩家初始資金。調高時，已註冊的帳號會在伺服器啟動時自動補發差額（每個帳號只補一次）
+  STARTING_CASH: 5_000_000,
   CHIP_RATE: 1, // 1 元現金 = 1 籌碼
 
   // 銀行貸款

@@ -8,6 +8,7 @@ const { Store } = require('../server/store');
 const config = require('../server/config');
 
 const HOUR = 3600_000;
+const START = config.STARTING_CASH;
 const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'casino-')), 'db.json');
 
 test('註冊、登入、初始資金與兌換', () => {
@@ -19,12 +20,12 @@ test('註冊、登入、初始資金與兌換', () => {
   assert.throws(() => s.login('小明', 'wrong'), /錯誤/);
   assert.ok(s.login('小明', 'pass1').token);
   s.exchange(user.id, 'buy', 300000);
-  assert.strictEqual(user.cash, 700000);
+  assert.strictEqual(user.cash, START - 300000);
   assert.strictEqual(user.chips, 300000);
-  assert.throws(() => s.exchange(user.id, 'buy', 800000), /現金不足/);
+  assert.throws(() => s.exchange(user.id, 'buy', START), /現金不足/);
   s.exchange(user.id, 'sell', 100000);
   assert.strictEqual(user.chips, 200000);
-  assert.strictEqual(user.cash, 800000);
+  assert.strictEqual(user.cash, START - 200000);
   assert.throws(() => s.takeChips(user.id, 500000), /籌碼不足/);
 });
 
@@ -33,7 +34,7 @@ test('貸款利息、還款與信用額度', (t) => {
   const s = new Store(tmpFile());
   const { user } = s.register('阿華', 'pass1');
   const loan = s.borrow(user.id, 'mid', 1_000_000); // 每小時 1.5%
-  assert.strictEqual(user.cash, 2_000_000);
+  assert.strictEqual(user.cash, START + 1_000_000);
   t.mock.timers.tick(2 * HOUR);
   const expected = Math.ceil(1_000_000 * Math.pow(1.015, 2));
   assert.strictEqual(s.owed(loan), expected);
@@ -43,7 +44,7 @@ test('貸款利息、還款與信用額度', (t) => {
   assert.strictEqual(s.owed(loan), expected - 30_000);
   s.repay(user.id, loan.id, 'all');
   assert.strictEqual(loan.balance, 0);
-  assert.strictEqual(user.cash, 2_000_000 - expected);
+  assert.strictEqual(user.cash, START + 1_000_000 - expected);
   assert.strictEqual(s.summary(user.id).debt, 0);
 });
 
@@ -84,5 +85,30 @@ test('存檔與重啟時退回桌上籌碼', () => {
   assert.ok(u2, 'token survives restart');
   assert.strictEqual(u2.chips, 50_000 + 180_000);
   assert.strictEqual(u2.atTable, 0);
-  assert.strictEqual(u2.cash, 800_000);
+  assert.strictEqual(u2.cash, START - 200_000);
+});
+
+test('開戶金調高：舊帳號補發一次差額', () => {
+  const file = tmpFile();
+  // 舊版存檔：沒有 startGrant 欄位，當初拿到 1,000,000
+  const old = {
+    id: 'u_old', username: '老玩家', salt: 'x', pass: 'y', cash: 1_200_000, chips: 50_000,
+    atTable: 0, loans: [], txs: [], stats: {}, tokens: [],
+  };
+  fs.writeFileSync(file, JSON.stringify({ version: 1, users: [old] }));
+  const s = new Store(file);
+  const u = s.get('u_old');
+  assert.strictEqual(u.cash, 1_200_000 + START - 1_000_000);
+  assert.strictEqual(u.startGrant, START);
+  assert.strictEqual(u.txs[0].type, 'bonus');
+  assert.strictEqual(u.chips, 50_000);
+  s.saveNow();
+  // 再重啟一次：不會重複補發
+  const s2 = new Store(file);
+  assert.strictEqual(s2.get('u_old').cash, 1_200_000 + START - 1_000_000);
+  // 新帳號直接拿到新的開戶金，也不會被補發
+  const { user } = s2.register('新玩家', 'pass1');
+  s2.saveNow();
+  const s3 = new Store(file);
+  assert.strictEqual(s3.get(user.id).cash, START);
 });

@@ -70,6 +70,7 @@ function createApp({
       leaderboard: store.leaderboard().slice(0, 20),
       bank: { plans: config.BANK.PLANS, penaltyMultiplier: config.BANK.PENALTY_MULTIPLIER, creditLimit: config.BANK.CREDIT_LIMIT, minLoan: config.BANK.MIN_LOAN },
       server: { storage: store.backend.kind, ephemeral },
+      startingCash: config.STARTING_CASH,
     };
   }
   function pushLobby() {
@@ -131,9 +132,11 @@ function createApp({
 
   const collectTimer = setInterval(() => store.collectOverdue(), config.BANK.COLLECT_INTERVAL_MS);
   const saveTimer = setInterval(() => store.periodicSave(), 30_000);
+  let resaveTimer = null;
 
   // ---------- Socket 事件 ----------
   io.on('connection', (socket) => {
+    socket.emit('hello', { startingCash: config.STARTING_CASH });
     const on = (event, handler, needAuth = true) => {
       socket.on(event, (data, ack) => {
         try {
@@ -315,6 +318,10 @@ function createApp({
       if (ephemeral) console.log('   ⚠️ 沒有設定 DATABASE_URL：伺服器休眠或重新部署後，所有帳號都會重置！');
       console.log('');
     }
+    // 雲端重新部署時，舊伺服器關閉前會再存一次檔，可能蓋掉新伺服器剛存的資料；
+    // 等舊伺服器確定關掉後，把新伺服器目前的狀態再存一次。
+    resaveTimer = setTimeout(() => store.markDirty(), 90_000);
+    resaveTimer.unref();
     if (cb) cb(actual);
     return actual;
   }
@@ -323,6 +330,7 @@ function createApp({
     clearInterval(gcTimer);
     clearInterval(collectTimer);
     clearInterval(saveTimer);
+    clearTimeout(resaveTimer);
     for (const t of rooms.values()) t.destroy();
     try {
       await store.close();

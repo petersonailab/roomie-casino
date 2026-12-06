@@ -6,6 +6,7 @@ const assert = require('node:assert');
 const { Store } = require('../server/store');
 const { createApp } = require('../server/index');
 const { io: connect } = require('socket.io-client');
+const START = require('../server/config').STARTING_CASH;
 
 const URL_ = process.env.TEST_DATABASE_URL;
 const opts = { skip: !URL_ && '沒有設定 TEST_DATABASE_URL' };
@@ -33,7 +34,7 @@ test('Postgres：存檔、重新讀取、桌上籌碼退回', opts, async () => 
   await s2.ready;
   const u = s2.byToken(token);
   assert.ok(u, '登入 token 在重啟後仍有效');
-  assert.strictEqual(u.cash, 900_000);
+  assert.strictEqual(u.cash, START - 300_000 + 200_000);
   assert.strictEqual(u.chips, 200_000 + 130_000, '桌上籌碼退回');
   assert.strictEqual(u.loans[0].id, loan.id);
   assert.strictEqual(u.loans[0].principal, 200_000);
@@ -56,7 +57,7 @@ test('Postgres：連續快速存檔只保留最新資料', opts, async () => {
   await s2.ready;
   const u = [...s2.users.values()][0];
   assert.strictEqual(u.chips, 50_000);
-  assert.strictEqual(u.cash, 950_000);
+  assert.strictEqual(u.cash, START - 50_000);
   await s2.close();
 });
 
@@ -80,7 +81,7 @@ test('Postgres：整個伺服器重啟後帳號還在', opts, async () => {
     const again = await req(c2, 'auth:token', { token: reg.token });
     assert.strictEqual(again.user.username, 'Carol');
     assert.strictEqual(again.user.chips, 250_000);
-    assert.strictEqual(again.user.cash, 750_000);
+    assert.strictEqual(again.user.cash, START - 250_000);
   } finally {
     c2.disconnect();
     await new Promise((r) => app2.close(r));
