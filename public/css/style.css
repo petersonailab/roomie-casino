@@ -226,6 +226,12 @@ input[type=checkbox] { accent-color: var(--gold); width: 16px; height: 16px; }
 .rank-table th, .rank-table td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .rank-table th { color: var(--muted); font-weight: 600; font-size: 13px; }
 .rank-table tr.me { background: #f5c54214; }
+.rank-table .rate-count { font-size: 11px; }
+/* 手機上表格左右滑時，名次和玩家名稱固定在左邊，才知道是誰的數字 */
+.rank-table th:first-child, .rank-table td:first-child { position: sticky; left: 0; z-index: 1; width: 44px; min-width: 44px; max-width: 44px; }
+.rank-table th:nth-child(2), .rank-table td:nth-child(2) { position: sticky; left: 44px; z-index: 1; box-shadow: 6px 0 6px -6px #000c; }
+.rank-table th:nth-child(-n + 2), .rank-table td:nth-child(-n + 2) { background-color: var(--panel); }
+.rank-table tr.me td:nth-child(-n + 2) { background-image: linear-gradient(#f5c54214, #f5c54214); }
 .rules-page { max-width: 860px; margin: 0 auto; }
 .rules ul { margin: 0; padding-left: 20px; line-height: 1.8; }
 

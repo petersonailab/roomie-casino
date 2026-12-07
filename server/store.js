@@ -595,6 +595,8 @@ class Store extends EventEmitter {
         bigtwoNet: u.stats.bigtwoNet,
         hands: u.stats.holdemHands,
         games: u.stats.bigtwoGames,
+        holdemWins: u.stats.holdemWins, // 贏得底池（含平分）的手數
+        bigtwoWins: u.stats.bigtwoWins, // 第一個出完的局數
       };
     }).sort((a, b) => b.netWorth - a.netWorth);
   }

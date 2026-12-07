@@ -522,9 +522,11 @@ class BankView {
     const stat = (label, v, cls = '') => h('div', { class: 'stat' }, h('div', { class: 'muted small' }, label), h('b', { class: cls }, v));
     this.statsEl.replaceChildren(
       stat('德州手數', fmt(s.holdemHands)), stat('德州贏的手數', fmt(s.holdemWins)),
+      stat('德州勝率', winRate(s.holdemWins, s.holdemHands)),
       stat('德州輸贏', (s.holdemNet > 0 ? '+' : '') + fmt(s.holdemNet), s.holdemNet >= 0 ? 'good' : 'bad'),
       stat('最大底池', fmt(s.holdemBiggestPot)),
       stat('大老二局數', fmt(s.bigtwoGames)), stat('大老二勝場', fmt(s.bigtwoWins)),
+      stat('大老二勝率', winRate(s.bigtwoWins, s.bigtwoGames)),
       stat('大老二輸贏', (s.bigtwoNet > 0 ? '+' : '') + fmt(s.bigtwoNet), s.bigtwoNet >= 0 ? 'good' : 'bad'));
     this.txEl.replaceChildren(...me.txs.map((t) => h('div', { class: `tx tx-${t.type}` },
       h('span', { class: 'time' }, new Date(t.t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })),
@@ -727,6 +729,9 @@ class AdminView {
   }
 }
 
+// 勝率：贏的手數（局數）÷ 玩的手數（局數），還沒玩過顯示 -
+const winRate = (wins, total) => (total > 0 ? `${Math.round((wins / total) * 1000) / 10}%` : '-');
+
 // ---------------- 排行榜 ----------------
 class RankView {
   constructor(main) {
@@ -734,8 +739,9 @@ class RankView {
     main.replaceChildren(h('div', { class: 'panel rank' },
       h('h2', {}, '🏆 富豪排行榜'),
       h('p', { class: 'muted small' }, '淨資產 = 現金 + 籌碼 + 桌上籌碼 − 貸款'),
+      h('p', { class: 'muted small' }, '德州勝率 = 贏得底池（含平分）的手數 ÷ 參與的手數；大老二勝率 = 第一個出完的局數 ÷ 局數'),
       h('div', { class: 'table-scroll' }, h('table', { class: 'rank-table' },
-        h('thead', {}, h('tr', {}, ['#', '玩家', '淨資產', '負債', '德州輸贏', '大老二輸贏', '德州手數', '大老二局數'].map((x) => h('th', {}, x)))),
+        h('thead', {}, h('tr', {}, ['#', '玩家', '淨資產', '負債', '德州輸贏', '大老二輸贏', '德州勝率', '大老二勝率', '德州手數', '大老二局數'].map((x) => h('th', {}, x)))),
         this.body))));
     this.onLobby();
   }
@@ -744,6 +750,10 @@ class RankView {
     const L = state.lobby;
     if (!L) return;
     const sign = (n) => h('span', { class: n >= 0 ? 'good' : 'bad' }, (n > 0 ? '+' : '') + fmt(n));
+    // 勝率後面附上「贏/總數」，樣本很少的 100% 一看就知道
+    const rate = (wins = 0, total = 0) => (total > 0
+      ? h('td', {}, h('b', {}, winRate(wins, total)), h('small', { class: 'muted rate-count' }, ` ${fmt(wins)}/${fmt(total)}`))
+      : h('td', { class: 'muted' }, '-'));
     this.body.replaceChildren(...L.leaderboard.map((r, i) => h('tr', { class: r.username === state.me.username ? 'me' : '' },
       h('td', {}, ['🥇', '🥈', '🥉'][i] || i + 1),
       h('td', {}, r.username),
@@ -751,6 +761,8 @@ class RankView {
       h('td', { class: r.debt ? 'bad' : 'muted' }, r.debt ? fmt(r.debt) : '-'),
       h('td', {}, sign(r.holdemNet)),
       h('td', {}, sign(r.bigtwoNet)),
+      rate(r.holdemWins, r.hands),
+      rate(r.bigtwoWins, r.games),
       h('td', {}, fmt(r.hands)),
       h('td', {}, fmt(r.games)))));
   }

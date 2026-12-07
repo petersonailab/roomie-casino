@@ -112,3 +112,20 @@ test('開戶金調高：舊帳號補發一次差額', () => {
   const s3 = new Store(file);
   assert.strictEqual(s3.get(user.id).cash, START);
 });
+
+test('排行榜附上勝場數（算勝率用）', () => {
+  const s = new Store(tmpFile());
+  const { user } = s.register('勝率王', 'pass1');
+  s.register('新手', 'pass1');
+  s.recordHoldem(user.id, 3000, 5000); // 贏到底池
+  s.recordHoldem(user.id, -1000, 0);
+  s.recordHoldem(user.id, -1000, 0);
+  s.recordHoldem(user.id, 200, 1200); // 平分也算贏
+  s.recordBigTwo(user.id, 6000, true);
+  s.recordBigTwo(user.id, -3000, false);
+  const rows = s.leaderboard();
+  const me = rows.find((r) => r.username === '勝率王');
+  assert.deepStrictEqual([me.holdemWins, me.hands, me.bigtwoWins, me.games], [2, 4, 1, 2]);
+  const fresh = rows.find((r) => r.username === '新手');
+  assert.deepStrictEqual([fresh.holdemWins, fresh.hands, fresh.bigtwoWins, fresh.games], [0, 0, 0, 0]);
+});
