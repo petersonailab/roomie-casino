@@ -1,7 +1,7 @@
 // 德州撲克桌面
 import { h, fmt, cardEl, flipIn, sound, clock, confirmBox, toast, notifyTurn } from './util.js';
 import { state, act } from './net.js';
-import { chipsDialog, SidePanel, QuickChat, ChipFx, chipCount, timerPercent } from './common.js';
+import { chipsDialog, SidePanel, QuickChat, ChipFx, chipCount, showAllIn, timerPercent } from './common.js';
 
 export class HoldemView {
   constructor(container, roomId) {
@@ -132,12 +132,14 @@ export class HoldemView {
     this.renderActions(t);
     this.side.updateLog(t.log);
     this.animateChips(t, prev, oldBets);
+    this.announceAllIns(t, prev);
     this.newBets = new Set(); // 只播一次（視窗縮放重繪時不重播）
     this.hadResults = !!(hd && hd.results);
     this.snap = {
       handId: hd ? hd.id : null,
       stage: hd ? hd.stage : null,
       bets: t.seats.map((p) => (p ? p.bet : 0)),
+      allIn: t.seats.map((p) => !!(p && p.inHand && p.allIn)),
     };
 
     this.prevHandId = hd ? hd.id : null;
@@ -158,6 +160,22 @@ export class HoldemView {
     if (!action) return;
     this.pre = { checkFold: false, check: false, callAny: false };
     setTimeout(() => act('holdem:action', { type: action }), 350);
+  }
+
+  // 有人剛 All-in：全螢幕公告（全桌、觀戰的人都看得到）
+  announceAllIns(t, prev) {
+    const hd = t.hand;
+    if (!prev || !hd) return;
+    const sameHand = prev.handId === hd.id;
+    const who = [];
+    t.seats.forEach((p, i) => {
+      if (p && p.inHand && p.allIn && !(sameHand && prev.allIn && prev.allIn[i])) who.push({ p, i });
+    });
+    if (!who.length) return;
+    const meSeat = t.me ? t.me.seat : -1;
+    const names = who.map(({ p, i }) => (i === meSeat ? '你' : p.name)).join('、');
+    const amount = who.length === 1 ? who[0].p.bet : 0;
+    showAllIn({ line: `${names} 押上全部籌碼！`, amount, felt: this.felt });
   }
 
   // 推籌碼動畫：下注時從座位推到桌上；一輪結束收進底池；結算時底池飛向贏家

@@ -213,6 +213,33 @@ export class ChipFx {
   }
 }
 
+// ---------- All-in 全螢幕公告 ----------
+// 蓋在整個畫面上，但不擋點擊（pointer-events: none），2.6 秒後自動消失
+let allInEl = null;
+export function showAllIn({ line, amount = 0, felt = null }) {
+  if (allInEl) allInEl.remove();
+  const el = h('div', { class: 'allin-overlay', role: 'status', 'aria-live': 'assertive' },
+    h('div', { class: 'allin-flash' }),
+    h('div', { class: 'allin-box' },
+      h('div', { class: 'allin-fire' }, '🔥🔥🔥'),
+      h('div', { class: 'allin-title' }, 'ALL IN'),
+      h('div', { class: 'allin-name' }, line),
+      amount > 0 ? h('div', { class: 'allin-amount' }, h('span', { class: 'chip-icon' }), fmt(amount)) : null));
+  document.body.append(el);
+  allInEl = el;
+  sound.allin();
+  if (felt && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    felt.classList.remove('shake');
+    void felt.offsetWidth; // 重新觸發動畫
+    felt.classList.add('shake');
+    setTimeout(() => felt.classList.remove('shake'), 600);
+  }
+  setTimeout(() => {
+    el.remove();
+    if (allInEl === el) allInEl = null;
+  }, 2600);
+}
+
 // 依金額決定飛幾顆籌碼（越多錢越多顆）
 export function chipCount(amount, unit) {
   const ratio = Math.max(1, amount / Math.max(1, unit));

@@ -176,6 +176,12 @@ export const sound = {
   flip(delay = 0) { this.tone(520, 0.05, 'triangle', 0.05, delay); this.tone(780, 0.05, 'triangle', 0.04, delay + 0.05); },
   win() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.2, 'triangle', 0.12, i * 0.1)); },
   fold() { this.tone(200, 0.12, 'sine', 0.08); },
+  // All-in：低音轟一聲 + 往上衝的音階
+  allin() {
+    this.tone(70, 0.6, 'sine', 0.3);
+    this.tone(110, 0.35, 'sawtooth', 0.08);
+    [392, 523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.18, 'triangle', 0.1, 0.12 + i * 0.07));
+  },
   pop() { this.tone(880, 0.07, 'sine', 0.1); this.tone(1320, 0.09, 'sine', 0.08, 0.06); },
   error() { this.tone(160, 0.2, 'square', 0.05); },
 };
