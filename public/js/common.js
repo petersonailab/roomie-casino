@@ -79,18 +79,40 @@ export class SidePanel {
     this.tabChat = h('button', { class: 'tab', onclick: () => this.show('chat') }, '聊天');
     this.el = h('aside', { class: 'side-panel' },
       h('div', { class: 'tabs' }, this.tabLog, this.tabChat,
-        h('button', { class: 'icon-btn side-close', title: '關閉', onclick: () => this.setOpen(false) }, '✕')),
+        h('button', { class: 'icon-btn side-close', title: '收起', onclick: () => this.hide() }, '✕')),
       h('div', { class: 'pane log-pane' }, this.logList),
       h('div', { class: 'pane chat-pane', hidden: true }, this.chatList,
         h('div', { class: 'chat-input' }, this.chatInput, h('button', { class: 'btn small primary', onclick: sendChat }, '送出'))));
-    // 手機：側欄變成抽屜，用桌子上方的 📜 按鈕打開
+    // 📜 按鈕：手機上打開抽屜；平板 / 電腦上收起或展開右側欄
     this.badge = h('span', { class: 'side-badge', hidden: true });
-    this.toggleBtn = h('button', { class: 'btn ghost small side-toggle', title: '牌局紀錄 / 聊天', onclick: () => this.setOpen(!this.open) }, '📜', this.badge);
+    this.toggleBtn = h('button', { class: 'btn ghost small side-toggle', title: '牌局紀錄 / 聊天（收起 / 展開）', onclick: () => this.toggle() },
+      '📜', h('span', { class: 'side-toggle-label' }, '紀錄'), this.badge);
     this.backdrop = h('div', { class: 'side-backdrop', onclick: () => this.setOpen(false) });
     this.open = false;
+    this.collapsed = localStorage.getItem('sideCollapsed') === '1';
+    document.body.classList.toggle('side-collapsed', this.collapsed);
     this.lastLogId = 0;
     this.offChat = on('chat', (m) => { if (m.scope === 'room') this.addChat(m); });
     this.offQuick = on('quick', (m) => this.addChat({ ...m, text: `「${m.text}」` }, 'quick'));
+  }
+
+  // 手機（直式或橫式）用抽屜；其他用可收起的側欄
+  isDrawer() {
+    return matchMedia('(max-width: 700px), (max-height: 500px)').matches;
+  }
+
+  visible() {
+    return this.isDrawer() ? this.open : !this.collapsed;
+  }
+
+  toggle() {
+    if (this.isDrawer()) this.setOpen(!this.open);
+    else this.setCollapsed(!this.collapsed);
+  }
+
+  hide() {
+    if (this.isDrawer()) this.setOpen(false);
+    else this.setCollapsed(true);
   }
 
   setOpen(open) {
@@ -101,10 +123,20 @@ export class SidePanel {
     this.updateBadge();
   }
 
+  setCollapsed(collapsed) {
+    this.collapsed = collapsed;
+    localStorage.setItem('sideCollapsed', collapsed ? '1' : '0');
+    document.body.classList.toggle('side-collapsed', collapsed);
+    if (!collapsed && this.tab === 'chat') this.show('chat');
+    this.updateBadge();
+    window.dispatchEvent(new Event('resize')); // 桌子變寬了，重新排座位
+  }
+
   updateBadge() {
-    const n = this.open && this.tab === 'chat' ? 0 : this.unread;
+    const n = this.visible() && this.tab === 'chat' ? 0 : this.unread;
     this.badge.hidden = !n;
     this.badge.textContent = n > 9 ? '9+' : String(n);
+    this.toggleBtn.classList.toggle('on', this.visible());
   }
 
   show(tab) {
@@ -135,7 +167,7 @@ export class SidePanel {
   addChat(m, kind = '') {
     this.chatList.append(h('div', { class: `chat-line ${kind}` }, h('span', { class: 'time' }, fmtTime(m.t)), h('b', {}, m.from + '：'), m.text));
     this.chatList.scrollTop = this.chatList.scrollHeight;
-    if (this.tab !== 'chat' || !this.open) {
+    if (this.tab !== 'chat' || !this.visible()) {
       this.unread++;
       if (this.tab !== 'chat') this.tabChat.textContent = `聊天 (${this.unread})`;
     }
@@ -147,6 +179,7 @@ export class SidePanel {
     this.offQuick();
     this.setOpen(false);
     this.backdrop.remove();
+    document.body.classList.remove('side-collapsed'); // 只在牌桌上有作用
   }
 }
 

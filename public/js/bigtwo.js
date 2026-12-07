@@ -327,7 +327,60 @@ export class BigTwoView {
     this.bindHandGestures(handEl);
     this.handArea.replaceChildren(
       handEl,
-      h('div', { class: 'b2-bottom' }, h('div', { class: 'my-info' }, '桌上籌碼 ', h('b', { class: 'gold' }, fmt(me.stack)), selInfo), controls, utils));
+      h('div', { class: 'b2-bottom' },
+        h('div', { class: 'my-info' }, '桌上籌碼 ', h('b', { class: 'gold' }, fmt(me.stack)), selInfo),
+        this.comboBar(t),
+        controls, utils));
+  }
+
+  // ---------------- 牌型快捷鍵 ----------------
+  // 算出手上有哪些牌型（輪到你時只算「壓得過、而且合規定」的），結果快取起來
+  comboGroups(t) {
+    const g = t.game;
+    const me = t.me;
+    const current = me.myTurn && g.lastPlay ? g.lastPlay.combo : null;
+    const must = me.myTurn ? g.mustInclude : null;
+    const key = [me.hand.join(), current ? `${current.type}:${current.key}` : 'lead', must || '', this.opts.allowFlush, this.opts.bombs].join('|');
+    if (this.comboCache && this.comboCache.key === key) return this.comboCache.groups;
+    const groups = new Map();
+    for (const p of R.findPlays(me.hand, current, this.opts, must)) {
+      if (p.combo.type === 'single') continue; // 單張直接點牌就好
+      if (!groups.has(p.combo.type)) groups.set(p.combo.type, []);
+      groups.get(p.combo.type).push(p); // 已經由小到大排好
+    }
+    this.comboCache = { key, groups };
+    return groups;
+  }
+
+  comboBar(t) {
+    const groups = this.comboGroups(t);
+    const order = ['pair', 'triple', 'straight', 'flush', 'fullhouse', 'fourkind', 'straightflush'];
+    const selKey = [...this.selected].sort().join();
+    const btns = order.filter((type) => groups.has(type)).map((type) => {
+      const list = groups.get(type);
+      const active = list.some((p) => [...p.cards].sort().join() === selKey);
+      return h('button', {
+        class: `btn small combo-btn ${active ? 'active' : ''}`,
+        title: `幫你選好${R.TYPE_NAMES[type]}，再按一次換下一組`,
+        onclick: () => this.pickCombo(type),
+      }, R.TYPE_NAMES[type], list.length > 1 ? h('span', { class: 'combo-count' }, list.length) : null);
+    });
+    if (!btns.length) {
+      const g = t.game;
+      const following = t.me.myTurn && g.lastPlay;
+      return h('div', { class: 'b2-combos empty' }, following ? '沒有能壓過的牌型（單張可以直接點牌或按提示）' : '');
+    }
+    return h('div', { class: 'b2-combos' }, h('span', { class: 'combo-label' }, '快選'), btns);
+  }
+
+  // 按一次選最小的一組，再按一次換下一組（由小到大輪流）
+  pickCombo(type) {
+    const list = this.comboCache && this.comboCache.groups.get(type);
+    if (!list || !list.length) return;
+    const selKey = [...this.selected].sort().join();
+    const cur = list.findIndex((p) => [...p.cards].sort().join() === selKey);
+    this.selected = new Set(list[(cur + 1) % list.length].cards);
+    this.renderHand(this.t);
   }
 
   // 選牌手勢：按下的那張決定「選」或「取消」，手指滑過的其他牌都跟著套用
