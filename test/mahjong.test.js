@@ -316,3 +316,53 @@ test('麻將電腦：能胡一定胡、打出去的牌一定在手上、吃碰�
     }
   }
 });
+
+// ---------------- 麻將還在調整中：預設關閉 ----------------
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { io: connect } = require('socket.io-client');
+const { createApp } = require('../server/index');
+
+function client(port) {
+  const s = connect(`http://localhost:${port}`, { transports: ['websocket'], forceNew: true });
+  s.req = (ev, data = {}) => new Promise((resolve, reject) => {
+    s.emit(ev, data, (r) => (r && r.ok ? resolve(r) : reject(new Error(r ? r.error : 'no reply'))));
+  });
+  s.next = (ev, ms = 5000) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout waiting ' + ev)), ms);
+    s.once(ev, (d) => { clearTimeout(timer); resolve(d); });
+  });
+  return s;
+}
+
+test('麻將預設關閉：大廳沒有麻將房、不能建立、不能練習；打開開關後才有', async () => {
+  const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'casino-')), 'db.json');
+  for (const enabled of [false, true]) {
+    const app = createApp({ dataFile: tmp(), port: 0, quiet: true, ...(enabled ? { mahjong: true } : {}) });
+    const port = await new Promise((r) => app.listen(r));
+    const s = client(port);
+    try {
+      const hello = await s.next('hello');
+      assert.strictEqual(hello.features.mahjong, enabled);
+      const lobbyP = s.next('lobby');
+      await s.req('auth:register', { username: `MJ${enabled ? 'on' : 'off'}`, password: '1234' });
+      const lobby = await lobbyP;
+      const mjRooms = lobby.rooms.filter((r) => r.type === 'mahjong');
+      assert.strictEqual(mjRooms.length, enabled ? 2 : 0);
+      assert.strictEqual(lobby.features.mahjong, enabled);
+      if (!enabled) {
+        await assert.rejects(s.req('room:create', { type: 'mahjong', name: '偷開', settings: {} }), /暫時關閉/);
+        await assert.rejects(s.req('practice:start', { type: 'mahjong', level: 'normal' }), /暫時關閉/);
+        // 其他遊戲照常
+        await s.req('practice:start', { type: 'bigtwo', bots: 1, level: 'easy' });
+      } else {
+        const r = await s.req('practice:start', { type: 'mahjong', level: 'normal' });
+        assert.ok(r.roomId);
+      }
+    } finally {
+      s.disconnect();
+      await new Promise((r) => app.close(r));
+    }
+  }
+});

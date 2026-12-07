@@ -28,7 +28,13 @@ module.exports = {
     { type: 'holdem', name: '德州撲克・小額桌', settings: { sb: 500, bb: 1000, ante: 0, maxSeats: 9, actionTime: 30 } },
     { type: 'holdem', name: '德州撲克・高額桌', settings: { sb: 5000, bb: 10000, ante: 1000, maxSeats: 6, actionTime: 30 } },
     { type: 'bigtwo', name: '大老二・每張 1,000', settings: { stake: 1000, maxSeats: 4, actionTime: 30, allowFlush: true, bombs: false } },
-    // 麻將：底 30 萬 / 台 10 萬、底 50 萬 / 台 20 萬；缺人可以加入電腦補位
+  ],
+
+  // 麻將（台灣十六張）：還在調整中，先關閉（大廳、建房間、人機練習都看不到）。
+  // 要在自己電腦上測試：用 MAHJONG_ENABLED=1 npm start 啟動
+  MAHJONG_ENABLED: process.env.MAHJONG_ENABLED === '1',
+  // 開放麻將時才會建立的預設房間：底 30 萬 / 台 10 萬、底 50 萬 / 台 20 萬；缺人可以加入電腦補位
+  MAHJONG_ROOMS: [
     { type: 'mahjong', name: '麻將・30/10', settings: { base: 300_000, perTai: 100_000, actionTime: 20 } },
     { type: 'mahjong', name: '麻將・50/20', settings: { base: 500_000, perTai: 200_000, actionTime: 20 } },
   ],

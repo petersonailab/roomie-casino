@@ -17,7 +17,9 @@ function createApp({
   port = config.PORT,
   quiet = false,
   adminUsers = config.ADMIN_USERS,
+  mahjong = config.MAHJONG_ENABLED, // 麻將還在調整中：預設關閉
 } = {}) {
+  const features = { mahjong: !!mahjong };
   const app = express();
   app.use(express.static(path.join(__dirname, '..', 'public')));
   app.use('/shared', express.static(path.join(__dirname, '..', 'shared')));
@@ -98,6 +100,7 @@ function createApp({
       bank: { plans: config.BANK.PLANS, penaltyMultiplier: config.BANK.PENALTY_MULTIPLIER, creditLimit: config.BANK.CREDIT_LIMIT, minLoan: config.BANK.MIN_LOAN },
       server: { storage: store.backend.kind, ephemeral },
       startingCash: config.STARTING_CASH,
+      features,
     };
   }
   function pushLobby() {
@@ -133,6 +136,7 @@ function createApp({
     const id = 'r' + (++roomSeq);
     const Cls = { holdem: HoldemTable, bigtwo: BigTwoTable, mahjong: MahjongTable }[type] || null;
     if (!Cls) throw new Error('未知的遊戲類型');
+    if (type === 'mahjong' && !features.mahjong) throw new Error('麻將還在調整中，暫時關閉');
     const t = new Cls({ id, name, settings, store, permanent, createdBy, practice });
     t.onChange = () => broadcastTable(t);
     t.onNotice = (uid, text) => notice(uid, text, 'info');
@@ -157,6 +161,7 @@ function createApp({
   }
 
   for (const r of config.DEFAULT_ROOMS) createRoom({ ...r, permanent: true });
+  if (features.mahjong) for (const r of config.MAHJONG_ROOMS) createRoom({ ...r, permanent: true });
 
   // 清除沒人的自建房間
   const gcTimer = setInterval(() => {
@@ -181,7 +186,7 @@ function createApp({
 
   // ---------- Socket 事件 ----------
   io.on('connection', (socket) => {
-    socket.emit('hello', { startingCash: config.STARTING_CASH, quickMessages: config.QUICK_MESSAGES });
+    socket.emit('hello', { startingCash: config.STARTING_CASH, quickMessages: config.QUICK_MESSAGES, features });
     const on = (event, handler, needAuth = true) => {
       socket.on(event, (data, ack) => {
         try {
@@ -347,6 +352,7 @@ function createApp({
     on('practice:start', ({ type, bots: botCount, level }) => {
       const u = user();
       if (!['holdem', 'bigtwo', 'mahjong'].includes(type)) throw new Error('未知的遊戲類型');
+      if (type === 'mahjong' && !features.mahjong) throw new Error('麻將還在調整中，暫時關閉');
       const maxBots = type === 'holdem' ? 8 : 3;
       // 麻將一定要 4 個人：固定 3 位電腦
       const n = type === 'mahjong' ? 3 : Math.min(maxBots, Math.max(1, Math.floor(Number(botCount)) || 1));

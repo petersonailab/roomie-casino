@@ -2,7 +2,8 @@
 import { toast, sound, clock } from './util.js';
 
 export const socket = io({ transports: ['websocket', 'polling'] });
-export const state = { me: null, lobby: null, table: null, startingCash: 5_000_000 };
+// features：伺服器開放的功能（麻將還在調整中，預設關閉）
+export const state = { me: null, lobby: null, table: null, startingCash: 5_000_000, features: { mahjong: false } };
 
 const listeners = new Map();
 export function on(evt, fn) {
@@ -42,11 +43,13 @@ socket.on('me', (me) => { clock.sync(me.serverNow); state.me = me; fire('me', me
 socket.on('hello', (info) => {
   if (info && info.startingCash) state.startingCash = info.startingCash;
   if (info && info.quickMessages) state.quickMessages = info.quickMessages;
+  if (info && info.features) state.features = info.features;
   fire('hello', info);
 });
 socket.on('lobby', (lobby) => {
   state.lobby = lobby;
   if (lobby.startingCash) state.startingCash = lobby.startingCash;
+  if (lobby.features) state.features = lobby.features;
   fire('lobby', lobby);
 });
 socket.on('table', (t) => { state.table = t; fire('table', t); });
