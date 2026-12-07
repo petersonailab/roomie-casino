@@ -50,6 +50,12 @@ export class BigTwoView {
 
   async leave() {
     const t = state.table;
+    if (t && t.practice) {
+      if (!(await confirmBox('結束人機練習', '要結束這場練習嗎？練習籌碼不會保留，也不影響你的真實資金。', '結束練習', 'danger'))) return;
+      await act('practice:end');
+      location.hash = '#/lobby';
+      return;
+    }
     if (t && t.me) {
       const msg = t.me.inGame
         ? '牌局進行中！離開會改為託管，並在本局結束後離座結算。確定嗎？'
@@ -78,8 +84,11 @@ export class BigTwoView {
     clock.sync(t.serverNow);
     const g = t.game;
     const s = t.settings;
-    this.title.replaceChildren(h('b', {}, t.name),
-      h('span', { class: 'muted' }, ` 每張 ${fmt(s.stake)} · 買入 ${fmt(s.minBuyIn)}~${fmt(s.maxBuyIn)}${s.allowFlush ? '' : ' · 無同花'}${s.bombs ? ' · 鐵支可炸' : ''}`));
+    this.title.replaceChildren(...[
+      t.practice ? h('span', { class: 'practice-badge', title: '使用練習籌碼，輸贏不影響真實資金' }, '🤖 練習模式・不影響真實資金') : null,
+      h('b', {}, t.name),
+      h('span', { class: 'muted' }, ` 每張 ${fmt(s.stake)} · 買入 ${fmt(s.minBuyIn)}~${fmt(s.maxBuyIn)}${s.allowFlush ? '' : ' · 無同花'}${s.bombs ? ' · 鐵支可炸' : ''}`),
+    ].filter(Boolean));
 
     // 音效 / 狀態轉換
     if (g && g.id !== this.prevGameId) {
@@ -174,7 +183,7 @@ export class BigTwoView {
       }
       out.push(h('div', { class: `b2-seat pos-${pos} ${isTurn ? 'active' : ''} ${isMe ? 'me' : ''} ${p.ready && !g ? 'ready' : ''}`, dataset: { seat: i } },
         h('div', { class: 'seat-box' },
-          h('div', { class: 'avatar' }, p.name.slice(0, 1).toUpperCase()),
+          h('div', { class: `avatar ${p.bot ? 'bot' : ''}` }, p.bot ? '🤖' : p.name.slice(0, 1).toUpperCase()),
           h('div', { class: 'seat-info' },
             h('div', { class: 'seat-name' }, p.name, p.online === false ? h('span', { class: 'offline' }, ' 斷線') : null),
             h('div', { class: 'seat-stack' }, fmt(p.stack))),
@@ -239,8 +248,9 @@ export class BigTwoView {
   renderHand(t) {
     const me = t.me;
     if (!me) {
-      this.handArea.replaceChildren(h('div', { class: 'action-hint' }, '👀 觀戰中 — 點選空位「坐下」加入牌局。',
-        h('span', { class: 'muted' }, ` 你的籌碼：${fmt(state.me ? state.me.chips : 0)}`)));
+      this.handArea.replaceChildren(h('div', { class: 'action-hint' },
+        t.practice ? '🤖 點空位「坐下」繼續練習（練習籌碼免費）' : '👀 觀戰中 — 點選空位「坐下」加入牌局。',
+        t.practice ? null : h('span', { class: 'muted' }, ` 你的籌碼：${fmt(state.me ? state.me.chips : 0)}`)));
       return;
     }
     const g = t.game;
@@ -347,6 +357,10 @@ export class BigTwoView {
 
   sitDialog(seat) {
     const s = this.t.settings;
+    if (this.t.practice) {
+      act('table:sit', { seat, buyIn: s.maxBuyIn }); // 練習籌碼：直接坐下
+      return;
+    }
     chipsDialog({
       title: `坐下 #${seat + 1}・買入籌碼`,
       min: s.minBuyIn,
@@ -360,12 +374,18 @@ export class BigTwoView {
     const t = this.t;
     const room = t.settings.maxBuyIn - t.me.stack;
     if (room <= 0) { toast('已達桌上籌碼上限', 'info'); return; }
+    if (t.practice) {
+      act('table:topup', { amount: room }).then((r) => r && toast('練習籌碼已補滿', 'success'));
+      return;
+    }
     chipsDialog({ title: '補充籌碼', min: 1, max: room, confirmLabel: '補充', onConfirm: (amount) => act('table:topup', { amount }) });
   }
 
   async stand() {
     const me = this.t.me;
-    const msg = me.inGame ? '牌局進行中！離座會改為託管，並在本局結束後結算離座。確定嗎？' : `確定要離座嗎？桌上 ${fmt(me.stack)} 籌碼會退回你的籌碼帳戶。`;
+    const msg = me.inGame ? '牌局進行中！離座會改為託管，並在本局結束後結算離座。確定嗎？'
+      : this.t.practice ? '確定要離座嗎？（練習籌碼不會保留，想再玩點空位就能免費坐下）'
+        : `確定要離座嗎？桌上 ${fmt(me.stack)} 籌碼會退回你的籌碼帳戶。`;
     if (await confirmBox('離座', msg, '離座', 'danger')) act('table:stand');
   }
 

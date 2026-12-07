@@ -3,6 +3,7 @@
 const { BaseTable, fmtCards, fmt, clampInt } = require('./base-table');
 const { shuffledDeck } = require('./cards');
 const R = require('../shared/bigtwo-rules');
+const bots = require('./bots');
 
 const AUTO_START_MS = 15_000; // 有人沒準備時，至少兩人準備後倒數開局
 
@@ -55,6 +56,20 @@ class BigTwoTable extends BaseTable {
     };
     this.addLog(`${user.username} 入座 #${seat + 1}，買入 ${fmt(buyIn)}`);
     this.emit();
+  }
+
+  // 人機練習：加入一位電腦玩家（永遠是準備好的）
+  addBot(seat, name) {
+    this.sit({ id: this.botId(seat), username: name }, seat, this.settings.maxBuyIn);
+    const p = this.seats[seat];
+    p.bot = true;
+    p.ready = true;
+    this.checkStart();
+  }
+
+  // 練習房有人回來看時，繼續檢查能不能開局
+  wake() {
+    this.checkStart();
   }
 
   stand(userId) {
@@ -130,6 +145,8 @@ class BigTwoTable extends BaseTable {
     this.startTimer = null;
     this.startAt = 0;
     if (ready.length < 2) return;
+    // 練習房：等真人按準備才開局（電腦不會自己開打），沒人在看時也先不開
+    if (this.practice && (seated.some((p) => !p.bot && !p.ready) || this.shouldPause())) return;
     const delay = ready.length === seated.length ? 1500 : AUTO_START_MS;
     this.startAt = Date.now() + delay;
     this.startTimer = this.later(() => {
@@ -206,7 +223,11 @@ class BigTwoTable extends BaseTable {
     const p = this.seats[g.turn];
     const ms = this.settings.actionTime * 1000;
     g.deadline = Date.now() + ms;
-    if (p.auto) {
+    if (p.bot) {
+      const think = 800 + Math.random() * 1200;
+      g.deadline = Date.now() + think;
+      this.turnTimer = this.later(() => this.botMove(), think);
+    } else if (p.auto) {
       this.turnTimer = this.later(() => this.autoMove(), 1200);
     } else {
       this.turnTimer = this.later(() => {
@@ -234,6 +255,30 @@ class BigTwoTable extends BaseTable {
       this.doPlay(g.turn, play.cards);
     }
     this.emit();
+  }
+
+  // 電腦玩家出牌；萬一決策有問題就退回託管的出法
+  botMove() {
+    const g = this.game;
+    if (!g) return;
+    const i = g.turn;
+    const p = this.seats[i];
+    const others = g.players.filter((s) => s !== i).map((s) => this.seats[s].hand.length);
+    try {
+      const d = bots.bigtwoDecision({
+        hand: p.hand,
+        current: g.lastPlay ? g.lastPlay.combo : null,
+        mustInclude: g.mustInclude,
+        opts: this.ruleOpts,
+        minOppCards: Math.min(...others),
+        level: this.botLevel,
+      });
+      if (d.pass && g.lastPlay) this.doPass(i);
+      else this.doPlay(i, d.cards);
+      this.emit();
+    } catch (e) {
+      this.autoMove();
+    }
   }
 
   // ---------------- 出牌 ----------------
@@ -341,17 +386,35 @@ class BigTwoTable extends BaseTable {
     this.seats.forEach((p, i) => {
       if (p && p.leaveAfterGame) {
         this.removeSeat(i);
+      } else if (p && p.bot) {
+        // 電腦：籌碼不夠就免費重新買入，稍等一下再準備好
+        if (p.stack < this.minToPlay()) {
+          p.stack = this.settings.maxBuyIn;
+          this.addLog(`${p.name} 重新買入 ${fmt(p.stack)}（練習籌碼）`);
+        }
+        p.ready = false;
       } else if (p) {
         p.ready = false;
         if (p.stack < this.minToPlay()) this.onNotice(p.userId, '桌上籌碼不足，請補充籌碼才能繼續');
       }
     });
+    if (winner.bot) this.botSay(winner, bots.chatter('bigWin', 0.5));
+    for (const r of rows) if (r.mult > 1) this.botSay(this.seats[r.seat], bots.chatter('bigLoss', 0.5));
+    if (this.practice) {
+      this.later(() => {
+        if (this.game) return;
+        for (const p of this.seats) if (p && p.bot) p.ready = true;
+        this.checkStart();
+        this.emit();
+      }, 1500);
+    }
     this.emit();
   }
 
   // ---------------- 對外狀態 ----------------
   committedStacks() {
     const m = new Map();
+    if (this.practice) return m; // 練習籌碼不算資產
     for (const p of this.seats) if (p) m.set(p.userId, (m.get(p.userId) || 0) + p.stack);
     return m;
   }
@@ -373,7 +436,8 @@ class BigTwoTable extends BaseTable {
       seat: i,
       userId: p.userId,
       name: p.name,
-      online: this.isOnline(p.userId),
+      bot: !!p.bot,
+      online: p.bot ? true : this.isOnline(p.userId),
       stack: p.stack,
       ready: p.ready,
       inGame: p.inGame,
@@ -402,6 +466,7 @@ class BigTwoTable extends BaseTable {
       id: this.id,
       name: this.name,
       type: 'bigtwo',
+      practice: this.practice,
       settings: this.settings,
       minToPlay: this.minToPlay(),
       seats,

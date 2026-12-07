@@ -49,6 +49,12 @@ export class HoldemView {
 
   async leave() {
     const t = state.table;
+    if (t && t.practice) {
+      if (!(await confirmBox('結束人機練習', '要結束這場練習嗎？練習籌碼不會保留，也不影響你的真實資金。', '結束練習', 'danger'))) return;
+      await act('practice:end');
+      location.hash = '#/lobby';
+      return;
+    }
     const seated = t && t.me;
     if (seated) {
       const ok = await confirmBox('離開房間', '離開房間會離座，桌上籌碼會退回你的籌碼帳戶（如果正在牌局中，會在本手結束後離座）。確定嗎？', '離座並離開', 'danger');
@@ -72,9 +78,11 @@ export class HoldemView {
     clock.sync(t.serverNow);
     const hd = t.hand;
     const s = t.settings;
-    this.title.replaceChildren(
+    this.title.replaceChildren(...[
+      t.practice ? h('span', { class: 'practice-badge', title: '使用練習籌碼，輸贏不影響真實資金' }, '🤖 練習模式・不影響真實資金') : null,
       h('b', {}, t.name),
-      h('span', { class: 'muted' }, ` 盲注 ${fmt(s.sb)}/${fmt(s.bb)}${s.ante ? ` 前注 ${fmt(s.ante)}` : ''} · 買入 ${fmt(s.minBuyIn)}~${fmt(s.maxBuyIn)}`));
+      h('span', { class: 'muted' }, ` 盲注 ${fmt(s.sb)}/${fmt(s.bb)}${s.ante ? ` 前注 ${fmt(s.ante)}` : ''} · 買入 ${fmt(s.minBuyIn)}~${fmt(s.maxBuyIn)}`),
+    ].filter(Boolean));
 
     // 音效與預先動作重設
     if (hd && hd.id !== this.prevHandId) {
@@ -242,7 +250,7 @@ export class HoldemView {
       frag.push(h('div', { class: cls, style, dataset: { seat: i } },
         cards,
         h('div', { class: 'seat-box' },
-          h('div', { class: 'avatar' }, p.name.slice(0, 1).toUpperCase()),
+          h('div', { class: `avatar ${p.bot ? 'bot' : ''}` }, p.bot ? '🤖' : p.name.slice(0, 1).toUpperCase()),
           h('div', { class: 'seat-info' },
             h('div', { class: 'seat-name' }, p.name, online ? null : h('span', { class: 'offline' }, ' 斷線')),
             h('div', { class: 'seat-stack' }, fmt(p.stack))),
@@ -320,8 +328,8 @@ export class HoldemView {
       this.decisionKey = null;
       const chips = state.me ? state.me.chips : 0;
       this.actionBar.replaceChildren(h('div', { class: 'action-hint' },
-        '👀 觀戰中 — 點選空位「坐下」加入牌局。',
-        h('span', { class: 'muted' }, ` 你的籌碼：${fmt(chips)}`)));
+        t.practice ? '🤖 點空位「坐下」繼續練習（練習籌碼免費）' : '👀 觀戰中 — 點選空位「坐下」加入牌局。',
+        t.practice ? null : h('span', { class: 'muted' }, ` 你的籌碼：${fmt(chips)}`)));
       return;
     }
     const mine = t.seats[me.seat];
@@ -436,6 +444,10 @@ export class HoldemView {
   // ---------------- 對話框 ----------------
   sitDialog(seat) {
     const s = this.t.settings;
+    if (this.t.practice) {
+      act('table:sit', { seat, buyIn: s.maxBuyIn }); // 練習籌碼：直接坐下
+      return;
+    }
     chipsDialog({
       title: `坐下 #${seat + 1}・買入籌碼`,
       min: s.minBuyIn,
@@ -450,6 +462,10 @@ export class HoldemView {
     const mine = t.seats[t.me.seat];
     const room = t.settings.maxBuyIn - mine.stack - mine.pendingTopUp;
     if (room <= 0) { toast('已達桌上籌碼上限', 'info'); return; }
+    if (t.practice) {
+      act('table:topup', { amount: room }).then((r) => r && toast('練習籌碼已補滿', 'success'));
+      return;
+    }
     chipsDialog({
       title: '補充籌碼',
       min: 1,
@@ -463,7 +479,10 @@ export class HoldemView {
     const t = this.t;
     const mine = t.seats[t.me.seat];
     const inHand = t.hand && mine.inHand && !mine.folded && !t.hand.settled;
-    const ok = await confirmBox('離座', inHand ? '你正在牌局中，離座會直接棄牌，並在本手結束後退回籌碼。確定嗎？' : `確定要離座嗎？桌上 ${fmt(mine.stack)} 籌碼會退回你的籌碼帳戶。`, '離座', 'danger');
+    const msg = t.practice
+      ? '確定要離座嗎？（練習籌碼不會保留，想再玩點空位就能免費坐下）'
+      : inHand ? '你正在牌局中，離座會直接棄牌，並在本手結束後退回籌碼。確定嗎？' : `確定要離座嗎？桌上 ${fmt(mine.stack)} 籌碼會退回你的籌碼帳戶。`;
+    const ok = await confirmBox('離座', msg, '離座', 'danger');
     if (ok) act('table:stand');
   }
 

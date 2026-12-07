@@ -3,6 +3,7 @@
 const { BaseTable, fmtCard, fmtCards, fmt, clampInt } = require('./base-table');
 const { shuffledDeck } = require('./cards');
 const { evaluate } = require('./holdem-eval');
+const bots = require('./bots');
 
 const STAGE_NAMES = { preflop: '翻牌前', flop: '翻牌', turn: '轉牌', river: '河牌', showdown: '攤牌' };
 
@@ -51,6 +52,12 @@ class HoldemTable extends BaseTable {
     this.addLog(`${user.username} 入座 #${seat + 1}，買入 ${fmt(buyIn)}`);
     this.scheduleStart(1500);
     this.emit();
+  }
+
+  // 人機練習：加入一位電腦玩家
+  addBot(seat, name) {
+    this.sit({ id: this.botId(seat), username: name }, seat, this.settings.maxBuyIn);
+    this.seats[seat].bot = true;
   }
 
   stand(userId) {
@@ -148,11 +155,16 @@ class HoldemTable extends BaseTable {
 
   scheduleStart(delay) {
     if (this.hand || this.startTimer) return;
-    if (this.eligibleSeats().length < 2) return;
+    if (this.eligibleSeats().length < 2 || this.shouldPause()) return;
     this.startTimer = this.later(() => {
       this.startTimer = null;
       this.startHand();
     }, delay);
+  }
+
+  // 練習房有人回來看時，繼續開局
+  wake() {
+    this.scheduleStart(1200);
   }
 
   startHand() {
@@ -287,7 +299,12 @@ class HoldemTable extends BaseTable {
     const p = this.seats[h.toAct];
     const ms = this.settings.actionTime * 1000;
     h.deadline = Date.now() + ms;
-    if (p.sittingOut || p.leaveAfterHand) {
+    if (p.bot) {
+      // 電腦想一下再出手（0.7 ~ 2 秒）
+      const think = 700 + Math.random() * 1300;
+      h.deadline = Date.now() + think;
+      this.actionTimer = this.later(() => this.botAct(p), think);
+    } else if (p.sittingOut || p.leaveAfterHand) {
       this.actionTimer = this.later(() => this.autoAct(p), 700);
     } else {
       this.actionTimer = this.later(() => {
@@ -307,6 +324,42 @@ class HoldemTable extends BaseTable {
     if (!h || this.seats[h.toAct] !== p) return;
     const toCall = h.currentBet - p.bet;
     this.applyAction(p, toCall > 0 ? 'fold' : 'check');
+    this.afterAction();
+    this.emit();
+  }
+
+  // 電腦玩家行動：估算勝率後決定；萬一決策不合法就退回過牌/棄牌
+  botAct(p) {
+    const h = this.hand;
+    if (!h || this.seats[h.toAct] !== p) return;
+    const toCall = Math.max(0, h.currentBet - p.bet);
+    const canCheck = toCall === 0;
+    let d;
+    try {
+      d = bots.holdemDecision({
+        cards: p.cards,
+        board: h.board,
+        toCall: Math.min(toCall, p.stack),
+        pot: this.inHandPlayers().reduce((s, x) => s + x.totalBet, 0),
+        currentBet: h.currentBet,
+        canCheck,
+        canRaise: this.canRaise(p),
+        minRaiseTo: Math.min(this.minRaiseTo(), p.bet + p.stack),
+        maxRaiseTo: p.bet + p.stack,
+        stack: p.stack,
+        bb: this.settings.bb,
+        opponents: this.notFolded().length - 1,
+        level: this.botLevel,
+      });
+    } catch (e) {
+      d = { type: canCheck ? 'check' : 'fold' };
+    }
+    try {
+      this.applyAction(p, d.type, d.amount);
+    } catch (e) {
+      this.applyAction(p, canCheck ? 'check' : 'fold');
+    }
+    if (p.allIn && (d.type === 'allin' || d.type === 'raise' || d.type === 'bet')) this.botSay(p, bots.chatter('allIn', 0.3));
     this.afterAction();
     this.emit();
   }
@@ -562,6 +615,10 @@ class HoldemTable extends BaseTable {
   finishLater(ms) {
     this.cancel(this.actionTimer);
     const h = this.hand;
+    // 電腦贏了一大把會得意一下
+    for (const p of this.seats) {
+      if (p && p.bot && p.won - p.totalBet >= this.settings.bb * 10) this.botSay(p, bots.chatter('bigWin', 0.4));
+    }
     this.later(() => { if (this.hand === h) this.endHand(); }, ms);
   }
 
@@ -603,7 +660,11 @@ class HoldemTable extends BaseTable {
         this.removeSeat(i);
         return;
       }
-      if (p.stack === 0) {
+      if (p.stack === 0 && p.bot) {
+        // 電腦輸光了就免費重新買入，練習不中斷
+        p.stack = this.settings.maxBuyIn;
+        this.addLog(`${p.name} 重新買入 ${fmt(p.stack)}（練習籌碼）`);
+      } else if (p.stack === 0) {
         p.busted = true;
         p.sittingOut = true;
         this.onNotice(p.userId, '你的桌上籌碼用完了，可以補充籌碼或離座');
@@ -619,7 +680,9 @@ class HoldemTable extends BaseTable {
   // ---------------- 對外狀態 ----------------
   committedStacks() {
     // 供存檔使用：若伺服器中途關閉，退回「目前籌碼 + 本手已投入」
+    // 練習房的籌碼是假的，絕對不能算進玩家資產（否則重啟時會被「退回」成真籌碼）
     const m = new Map();
+    if (this.practice) return m;
     for (const p of this.seats) {
       if (!p) continue;
       const committed = this.hand && !this.hand.settled ? p.totalBet : 0;
@@ -649,7 +712,8 @@ class HoldemTable extends BaseTable {
         seat: i,
         userId: p.userId,
         name: p.name,
-        online: this.isOnline(p.userId),
+        bot: !!p.bot,
+        online: p.bot ? true : this.isOnline(p.userId),
         stack: p.stack,
         bet: p.bet,
         inHand: p.inHand,
@@ -690,6 +754,7 @@ class HoldemTable extends BaseTable {
       id: this.id,
       name: this.name,
       type: 'holdem',
+      practice: this.practice,
       settings: this.settings,
       seats,
       me,

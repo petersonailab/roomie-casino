@@ -17,22 +17,47 @@ function clampInt(v, min, max, dflt) {
   return Math.min(max, Math.max(min, v));
 }
 
+// 人機練習房用的「假銀行」：買入、補碼、離座、戰績全部不碰真實帳戶
+const PRACTICE_STORE = Object.freeze({
+  takeChips() {},
+  returnChips() {},
+  logTable() {},
+  recordHoldem() {},
+  recordBigTwo() {},
+});
+
 class BaseTable {
-  constructor({ id, name, type, store, permanent = false, createdBy = null, maxSeats }) {
+  constructor({ id, name, type, store, permanent = false, createdBy = null, maxSeats, practice = null }) {
     this.id = id;
     this.name = name;
     this.type = type;
-    this.store = store;
+    // practice = { ownerId, level }：人機練習房，只有房主能進，籌碼是練習用的
+    this.practice = !!practice;
+    this.ownerId = practice ? practice.ownerId : null;
+    this.botLevel = practice ? practice.level || 'normal' : 'normal';
+    this.store = practice ? PRACTICE_STORE : store;
     this.permanent = permanent;
     this.createdBy = createdBy;
     this.seats = new Array(maxSeats).fill(null);
     this.log = [];
     this.logSeq = 0;
+    this.botSeq = 0;
     this.onChange = () => {};
     this.onNotice = () => {};
+    this.onQuick = () => {}; // 電腦玩家的快發訊息
     this.isOnline = () => true;
+    this.shouldPause = () => false; // 練習房沒人在看時暫停開新局
     this.destroyed = false;
     this.timers = new Set();
+  }
+
+  botId(seat) {
+    return `bot:${this.id}:${seat}:${++this.botSeq}`;
+  }
+
+  // 電腦偶爾嗆一句（只在練習房）
+  botSay(p, text) {
+    if (text && p && p.bot) this.later(() => this.onQuick(p, text), 400 + Math.random() * 600);
   }
 
   later(fn, ms) {

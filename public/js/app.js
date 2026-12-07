@@ -203,10 +203,12 @@ class LobbyView {
       this.chatList.append(h('div', { class: 'chat-line' }, h('span', { class: 'time' }, fmtTime(m.t)), h('b', {}, m.from + '：'), m.text));
       this.chatList.scrollTop = this.chatList.scrollHeight;
     });
+    this.practiceEl = h('div', { class: 'practice-card' });
     main.replaceChildren(h('div', { class: 'lobby' },
       h('section', { class: 'lobby-main' },
         this.serverNote,
         this.seatsEl,
+        this.practiceEl,
         h('div', { class: 'section-head' }, h('h2', {}, '遊戲房間'),
           h('button', { class: 'btn primary', onclick: () => createRoomDialog() }, '＋ 建立房間')),
         this.roomsEl),
@@ -229,6 +231,15 @@ class LobbyView {
     if (me.overdue) parts.push(h('div', { class: 'notice-bar bad' }, '⚠️ 你有逾期貸款！銀行會定期強制扣款，且凍結兌換籌碼與入座資格。', h('a', { class: 'btn small danger', href: '#/bank' }, '去還款')));
     if (me.cash + me.chips + me.atTable === 0 && !me.debt) parts.push(h('div', { class: 'notice-bar' }, '你破產了… 可以到銀行借錢東山再起。', h('a', { class: 'btn small primary', href: '#/bank' }, '去銀行')));
     this.seatsEl.replaceChildren(...parts);
+    // 人機練習
+    this.practiceEl.replaceChildren(
+      h('div', { class: 'practice-icon' }, '🤖'),
+      h('div', { class: 'practice-text' },
+        h('div', { class: 'practice-title' }, '人機練習'),
+        h('div', { class: 'muted small' }, '跟電腦對戰、測試各種功能。使用練習籌碼，輸贏不影響你的現金、籌碼、排行榜與戰績。')),
+      h('div', { class: 'practice-actions' },
+        me.practice ? h('a', { class: 'btn', href: `#/room/${me.practice.roomId}` }, '繼續練習 →') : null,
+        h('button', { class: 'btn primary', onclick: () => practiceDialog() }, me.practice ? '重新開一局' : '開始練習')));
   }
 
   onLobby() {
@@ -256,6 +267,60 @@ class LobbyView {
   destroy() {
     this.offChat();
   }
+}
+
+// 人機練習設定：遊戲、電腦人數、難度
+function practiceDialog() {
+  let type = 'holdem';
+  let level = 'normal';
+  const countSel = h('select', { class: 'practice-select' });
+  const fillCounts = () => {
+    const max = type === 'holdem' ? 8 : 3;
+    const def = type === 'holdem' ? 3 : 3;
+    countSel.replaceChildren(...Array.from({ length: max }, (_, i) => h('option', { value: i + 1, selected: i + 1 === def }, `${i + 1} 位電腦`)));
+  };
+  const tH = h('button', { type: 'button', class: 'tab active' }, '♠ 德州撲克');
+  const tB = h('button', { type: 'button', class: 'tab' }, '♦ 大老二');
+  const setType = (t) => {
+    type = t;
+    tH.classList.toggle('active', t === 'holdem');
+    tB.classList.toggle('active', t === 'bigtwo');
+    fillCounts();
+  };
+  tH.onclick = () => setType('holdem');
+  tB.onclick = () => setType('bigtwo');
+  const levels = [['easy', '簡單', '電腦常常亂跟、亂出'], ['normal', '普通', '會算機率，偶爾詐唬'], ['hard', '困難', '算得比較準，比較會留大牌']];
+  const levelBtns = levels.map(([v, label, desc]) => {
+    const b = h('button', {
+      type: 'button',
+      class: `plan ${v === level ? 'active' : ''}`,
+      onclick: () => { level = v; levelBtns.forEach((x) => x.classList.toggle('active', x === b)); },
+    }, h('div', { class: 'plan-name' }, label), h('div', { class: 'muted small' }, desc));
+    return b;
+  });
+  fillCounts();
+  modal({
+    title: '🤖 人機練習',
+    body: h('div', { class: 'practice-dialog' },
+      h('div', { class: 'tabs' }, tH, tB),
+      h('label', { class: 'field' }, h('span', {}, '電腦人數'), countSel),
+      h('div', { class: 'field' }, h('span', {}, '難度')),
+      h('div', { class: 'plans' }, levelBtns),
+      h('p', { class: 'muted small' }, '✅ 練習籌碼免費、可以無限補充。✅ 輸贏不影響現金、籌碼、排行榜、戰績。✅ 房間只有你能進，離開 2 分鐘後自動關閉。')),
+    actions: [
+      { label: '取消' },
+      {
+        label: '開始',
+        kind: 'primary',
+        onClick: async () => {
+          const r = await act('practice:start', { type, bots: Number(countSel.value), level });
+          if (!r) return false;
+          location.hash = `#/room/${r.roomId}`;
+          return true;
+        },
+      },
+    ],
+  });
 }
 
 function createRoomDialog() {
@@ -514,6 +579,10 @@ class RulesView {
         ...plans.map((p) => `${p.name}：${p.hours} 小時內還清，每小時 ${(p.ratePerHour * 100).toFixed(1)}% 複利。`),
         `信用額度 ${fmt(L ? L.bank.creditLimit : 0)}（包含利息）。可隨時部分還款或全部還清。`,
         `逾期後利率變成 ${L ? L.bank.penaltyMultiplier : 3} 倍，銀行每分鐘從你的現金、籌碼強制扣款，且禁止兌換籌碼、入座與再借款。`),
+      sec('🤖 人機練習',
+        '大廳的「人機練習」可以跟電腦對戰：德州撲克 1~8 位電腦、大老二 1~3 位電腦，難度分簡單 / 普通 / 困難。',
+        '使用練習籌碼，免費而且可以無限補充；輸贏完全不影響現金、籌碼、排行榜、戰績與交易紀錄。',
+        '練習房只有自己能進，大廳看不到；離開 2 分鐘後自動關閉，按「← 大廳」可以直接結束練習。'),
       sec('♠ 德州撲克（無限注）',
         '每人兩張底牌，配合五張公牌組成最大的五張牌。',
         '流程：翻牌前 → 翻牌（3 張）→ 轉牌 → 河牌 → 攤牌。莊家按鈕每手輪轉，兩人時莊家下小盲。',

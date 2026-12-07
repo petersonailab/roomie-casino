@@ -8,6 +8,7 @@ const config = require('./config');
 const { Store } = require('./store');
 const { HoldemTable } = require('./holdem');
 const { BigTwoTable } = require('./bigtwo');
+const { BOT_NAMES, LEVELS: BOT_LEVELS } = require('./bots');
 
 function createApp({
   dataFile = config.DATA_FILE,
@@ -50,7 +51,14 @@ function createApp({
       if (!socks || !store.get(userId)) return;
       const me = store.summary(userId);
       me.seats = [];
-      for (const t of rooms.values()) if (t.seatOf(userId) >= 0) me.seats.push({ roomId: t.id, name: t.name, type: t.type });
+      me.practice = null;
+      for (const t of rooms.values()) {
+        if (t.practice) {
+          if (t.ownerId === userId) me.practice = { roomId: t.id, name: t.name, type: t.type };
+        } else if (t.seatOf(userId) >= 0) {
+          me.seats.push({ roomId: t.id, name: t.name, type: t.type });
+        }
+      }
       for (const s of socks) s.emit('me', me);
     });
   }
@@ -66,7 +74,9 @@ function createApp({
   let lobbyTimer = null;
   function lobbyPayload() {
     return {
-      rooms: [...rooms.values()].map((t) => ({ ...t.info(), watchers: io.sockets.adapter.rooms.get('room:' + t.id)?.size || 0 })),
+      // 人機練習房是私人的，不列在大廳
+      rooms: [...rooms.values()].filter((t) => !t.practice)
+        .map((t) => ({ ...t.info(), watchers: io.sockets.adapter.rooms.get('room:' + t.id)?.size || 0 })),
       online: [...userSockets.keys()].map((id) => store.get(id)?.username).filter(Boolean),
       leaderboard: store.leaderboard().slice(0, 20),
       bank: { plans: config.BANK.PLANS, penaltyMultiplier: config.BANK.PENALTY_MULTIPLIER, creditLimit: config.BANK.CREDIT_LIMIT, minLoan: config.BANK.MIN_LOAN },
@@ -94,24 +104,40 @@ function createApp({
           if (s) s.emit('table', t.stateFor(s.data.userId));
         }
       }
+      if (t.practice) return; // 練習籌碼不影響任何人的資產，也不在大廳
       // 籌碼變動 → 更新每位入座玩家的資產
       for (const p of t.seats) if (p) pushMe(p.userId);
       pushLobby();
     });
   }
 
-  function createRoom({ type, name, settings, permanent = false, createdBy = null }) {
+  const watcherCount = (t) => io.sockets.adapter.rooms.get('room:' + t.id)?.size || 0;
+
+  function createRoom({ type, name, settings, permanent = false, createdBy = null, practice = null }) {
     const id = 'r' + (++roomSeq);
     const Cls = type === 'holdem' ? HoldemTable : type === 'bigtwo' ? BigTwoTable : null;
     if (!Cls) throw new Error('未知的遊戲類型');
-    const t = new Cls({ id, name, settings, store, permanent, createdBy });
+    const t = new Cls({ id, name, settings, store, permanent, createdBy, practice });
     t.onChange = () => broadcastTable(t);
     t.onNotice = (uid, text) => notice(uid, text, 'info');
     t.isOnline = (uid) => userSockets.has(uid);
+    if (practice) {
+      t.shouldPause = () => watcherCount(t) === 0;
+      t.onQuick = (p, text) => io.to('room:' + t.id).emit('quick', {
+        from: p.name, seat: t.seats.indexOf(p), text, t: Date.now(), bot: true,
+      });
+    }
     t.emptySince = Date.now();
     rooms.set(id, t);
     pushLobby();
     return t;
+  }
+
+  function destroyRoom(t) {
+    t.destroy();
+    rooms.delete(t.id);
+    if (t.practice) pushMe(t.ownerId);
+    else pushLobby();
   }
 
   for (const r of config.DEFAULT_ROOMS) createRoom({ ...r, permanent: true });
@@ -121,13 +147,15 @@ function createApp({
     const now = Date.now();
     for (const t of rooms.values()) {
       if (t.permanent) continue;
-      const watchers = io.sockets.adapter.rooms.get('room:' + t.id)?.size || 0;
-      if (t.seatedCount() > 0 || watchers > 0) { t.emptySince = now; continue; }
-      if (now - t.emptySince > config.EMPTY_ROOM_TTL_MS) {
-        t.destroy();
-        rooms.delete(t.id);
-        pushLobby();
+      const watchers = watcherCount(t);
+      if (t.practice) {
+        // 練習房：房主離開一段時間就關掉（電腦一直坐著，所以只看有沒有人在看）
+        if (watchers > 0) t.emptySince = now;
+        else if (now - t.emptySince > config.PRACTICE.IDLE_TTL_MS) destroyRoom(t);
+        continue;
       }
+      if (t.seatedCount() > 0 || watchers > 0) { t.emptySince = now; continue; }
+      if (now - t.emptySince > config.EMPTY_ROOM_TTL_MS) destroyRoom(t);
     }
   }, 30_000);
 
@@ -233,16 +261,52 @@ function createApp({
 
     on('room:join', ({ roomId }) => {
       const t = rooms.get(roomId);
-      if (!t) throw new Error('房間不存在');
+      if (!t) throw new Error('房間不存在（練習房離開一段時間後會自動關閉）');
+      if (t.practice && t.ownerId !== socket.data.userId) throw new Error('這是別人的人機練習房');
       leaveRoom();
       socket.data.roomId = t.id;
       socket.join('room:' + t.id);
       socket.emit('table', t.stateFor(socket.data.userId));
+      if (t.practice) {
+        t.emptySince = Date.now();
+        t.wake(); // 有人回來了，繼續開局
+      }
       pushLobby();
       return {};
     });
 
     on('room:leave', () => { leaveRoom(); });
+
+    // ---------- 人機練習：練習籌碼、私人房間、不影響真實資金 ----------
+    on('practice:start', ({ type, bots: botCount, level }) => {
+      const u = user();
+      if (type !== 'holdem' && type !== 'bigtwo') throw new Error('未知的遊戲類型');
+      const maxBots = type === 'holdem' ? 8 : 3;
+      const n = Math.min(maxBots, Math.max(1, Math.floor(Number(botCount)) || 1));
+      const lv = BOT_LEVELS.includes(level) ? level : 'normal';
+      // 一個人同時只有一間練習房：開新的就把舊的關掉
+      for (const old of [...rooms.values()]) if (old.practice && old.ownerId === u.id) destroyRoom(old);
+      const settings = type === 'holdem'
+        ? { ...config.PRACTICE.HOLDEM, maxSeats: n + 1 }
+        : { ...config.PRACTICE.BIGTWO, maxSeats: n + 1 };
+      const t = createRoom({ type, name: `🤖 ${u.username} 的人機練習`, settings, practice: { ownerId: u.id, level: lv } });
+      t.sit(u, 0, t.settings.maxBuyIn); // 練習籌碼：不會從你的籌碼扣
+      if (type === 'bigtwo') t.seats[0].ready = true;
+      const names = [...BOT_NAMES].sort(() => Math.random() - 0.5);
+      for (let k = 1; k <= n; k++) t.addBot(k, names[k - 1]);
+      t.addLog(`🤖 人機練習開始（${n} 位電腦，難度：${{ easy: '簡單', normal: '普通', hard: '困難' }[lv]}）。使用練習籌碼，不影響真實資金。`, 'hand');
+      pushMe(u.id);
+      return { roomId: t.id };
+    });
+
+    on('practice:end', () => {
+      const uid = socket.data.userId;
+      for (const t of [...rooms.values()]) {
+        if (!t.practice || t.ownerId !== uid) continue;
+        if (socket.data.roomId === t.id) leaveRoom();
+        destroyRoom(t);
+      }
+    });
 
     on('table:sit', ({ seat, buyIn }) => { currentTable().sit(user(), seat, buyIn); });
     on('table:stand', () => { currentTable().stand(socket.data.userId); });

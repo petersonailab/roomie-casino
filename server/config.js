@@ -48,4 +48,11 @@ module.exports = {
     '再來一把！🔥',
   ],
   QUICK_COOLDOWN_MS: 2000, // 每個人快發訊息的間隔
+
+  // 人機練習：用練習籌碼，不影響現金、籌碼、排行榜與戰績
+  PRACTICE: {
+    HOLDEM: { sb: 500, bb: 1000, ante: 0, minBuyIn: 20_000, maxBuyIn: 200_000, actionTime: 30 },
+    BIGTWO: { stake: 1000, minBuyIn: 39_000, maxBuyIn: 500_000, actionTime: 30, allowFlush: true, bombs: false },
+    IDLE_TTL_MS: 2 * 60_000, // 離開練習房多久後自動關閉
+  },
 };

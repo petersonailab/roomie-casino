@@ -567,3 +567,21 @@ input[type=range].raise-range::-moz-range-thumb { width: 26px; height: 26px; bor
   .presets { gap: 5px; }
   .presets .btn.preset { flex: 1; padding: 9px 2px; font-size: 14px; min-width: 0; }
 }
+
+/* ---------- 人機練習 ---------- */
+.practice-card {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  background: linear-gradient(120deg, #1f2a55, #2a1f55); border: 1px solid #3e4a86;
+  border-radius: 14px; padding: 14px 16px; margin-bottom: 16px;
+}
+.practice-icon { font-size: 34px; line-height: 1; }
+.practice-text { flex: 1; min-width: 200px; }
+.practice-title { font-size: 17px; font-weight: 800; margin-bottom: 2px; }
+.practice-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.practice-dialog .plans { margin-bottom: 10px; }
+.practice-select { width: 100%; font-size: 16px; padding: 10px; }
+.practice-badge {
+  display: inline-block; margin-right: 8px; padding: 3px 10px; border-radius: 999px;
+  background: #7b3fe4; color: #fff; font-size: 12px; font-weight: 700; vertical-align: middle;
+}
+.avatar.bot { background: linear-gradient(135deg, #3a4a6b, #22304d); font-size: 18px; }
