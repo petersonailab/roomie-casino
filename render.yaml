@@ -14,3 +14,6 @@ services:
       # 建立時 Render 會請你貼上資料庫連線字串（Neon 的 connection string）
       - key: DATABASE_URL
         sync: false
+      # 管理員的玩家名稱（可以產生兌換碼），多個用逗號隔開，例如：小明,阿華
+      - key: ADMIN_USERS
+        sync: false

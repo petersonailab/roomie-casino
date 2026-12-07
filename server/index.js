@@ -15,6 +15,7 @@ function createApp({
   databaseUrl = process.env.DATABASE_URL,
   port = config.PORT,
   quiet = false,
+  adminUsers = config.ADMIN_USERS,
 } = {}) {
   const app = express();
   app.use(express.static(path.join(__dirname, '..', 'public')));
@@ -29,6 +30,12 @@ function createApp({
   const rooms = new Map();
   const userSockets = new Map(); // userId -> Set<socket>
   const lastQuick = new Map(); // userId -> 上次快發訊息的時間
+  const redeemFails = new Map(); // userId -> 最近輸錯兌換碼的時間
+  const admins = new Set(adminUsers.map((n) => String(n).trim().toLowerCase()));
+  const isAdmin = (userId) => {
+    const u = store.get(userId);
+    return !!u && admins.has(u.username.toLowerCase());
+  };
   let roomSeq = 0;
 
   store.tableStackProvider = () => {
@@ -50,6 +57,7 @@ function createApp({
       const socks = userSockets.get(userId);
       if (!socks || !store.get(userId)) return;
       const me = store.summary(userId);
+      me.isAdmin = isAdmin(userId);
       me.seats = [];
       me.practice = null;
       for (const t of rooms.values()) {
@@ -66,6 +74,13 @@ function createApp({
   function notice(userId, text, kind = 'warn') {
     const socks = userSockets.get(userId);
     if (socks) for (const s of socks) s.emit('notice', { text, kind });
+  }
+
+  // 兌換碼有變動（有人兌換、新增、停用…）：通知線上的管理員更新列表
+  function notifyAdmins() {
+    for (const [uid, socks] of userSockets) {
+      if (isAdmin(uid)) for (const s of socks) s.emit('codes:changed');
+    }
   }
 
   store.on('user', pushMe);
@@ -197,7 +212,7 @@ function createApp({
       socket.emit('lobby', lobbyPayload());
       pushLobby();
       for (const t of rooms.values()) if (t.seatOf(u.id) >= 0) broadcastTable(t);
-      return { token, user: store.summary(u.id) };
+      return { token, user: { ...store.summary(u.id), isAdmin: isAdmin(u.id) } };
     }
 
     function unbind() {
@@ -249,6 +264,56 @@ function createApp({
     on('bank:exchange', ({ dir, amount }) => { store.exchange(socket.data.userId, dir, amount); });
     on('bank:borrow', ({ planId, amount }) => { store.borrow(socket.data.userId, planId, amount); pushLobby(); });
     on('bank:repay', ({ loanId, amount }) => { store.repay(socket.data.userId, loanId, amount); pushLobby(); });
+
+    // 兌換碼：玩家兌換（每分鐘輸錯太多次就暫停，避免亂猜）
+    on('code:redeem', ({ code }) => {
+      const uid = socket.data.userId;
+      const now = Date.now();
+      const fails = (redeemFails.get(uid) || []).filter((t) => now - t < 60_000);
+      if (fails.length >= config.CODES.FAIL_LIMIT) throw new Error('輸錯太多次了，請 1 分鐘後再試');
+      try {
+        const r = store.redeemCode(uid, code);
+        redeemFails.delete(uid);
+        pushLobby(); // 排行榜的淨資產變了
+        notifyAdmins();
+        return r;
+      } catch (e) {
+        fails.push(now);
+        redeemFails.set(uid, fails);
+        throw e;
+      }
+    });
+
+    // 兌換碼管理（只有管理員）
+    const requireAdmin = () => {
+      if (!isAdmin(socket.data.userId)) throw new Error('只有管理員可以管理兌換碼');
+    };
+    on('admin:codes', () => {
+      requireAdmin();
+      return { codes: store.listCodes() };
+    });
+    on('admin:codes:create', (opts) => {
+      requireAdmin();
+      const created = store.createCodes(opts, socket.data.userId);
+      notifyAdmins();
+      return { codes: created.map((c) => ({ key: c.key, code: c.code, amount: c.amount, maxUses: c.maxUses, expiresAt: c.expiresAt, note: c.note })) };
+    });
+    on('admin:codes:disable', ({ key, disabled }) => {
+      requireAdmin();
+      store.setCodeDisabled(key, disabled);
+      notifyAdmins();
+    });
+    on('admin:codes:delete', ({ key }) => {
+      requireAdmin();
+      store.deleteCode(key);
+      notifyAdmins();
+    });
+    on('admin:codes:purge', () => {
+      requireAdmin();
+      const removed = store.purgeCodes();
+      notifyAdmins();
+      return { removed };
+    });
 
     // 房間
     on('room:create', ({ type, name, settings }) => {
@@ -392,6 +457,9 @@ function createApp({
         }
         console.log('   按 Ctrl+C 關閉伺服器（資料會自動存檔）');
       }
+      console.log(admins.size
+        ? `   管理員：    ${adminUsers.join('、')}（可以產生兌換碼）`
+        : '   管理員：    未設定（要產生兌換碼，請設定環境變數 ADMIN_USERS=你的名稱）');
       if (ephemeral) console.log('   ⚠️ 沒有設定 DATABASE_URL：伺服器休眠或重新部署後，所有帳號都會重置！');
       console.log('');
     }

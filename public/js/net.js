@@ -52,4 +52,5 @@ socket.on('lobby', (lobby) => {
 socket.on('table', (t) => { state.table = t; fire('table', t); });
 socket.on('chat', (m) => fire('chat', m));
 socket.on('quick', (m) => fire('quick', m));
+socket.on('codes:changed', () => fire('codes:changed'));
 socket.on('notice', (n) => toast(n.text, n.kind || 'warn', 5000));

@@ -1,5 +1,5 @@
 // 主程式：登入、大廳、銀行、排行榜、規則、房間路由
-import { h, $, fmt, fmtWan, fmtDuration, fmtTime, toast, modal, sound, clock } from './util.js';
+import { h, $, fmt, fmtWan, fmtDuration, fmtTime, toast, modal, confirmBox, copyText, sound, clock } from './util.js';
 import { socket, state, send, act, on } from './net.js';
 import { HoldemView } from './holdem.js';
 import { BigTwoView } from './bigtwo.js';
@@ -93,15 +93,17 @@ function buildShell() {
     onclick: () => { muteBtn.textContent = sound.toggle() ? '🔇' : '🔊'; },
   }, sound.muted ? '🔇' : '🔊');
   const userName = h('span', { class: 'user-name' });
+  const adminLink = navBtn('#/admin', '管理'); // 只有管理員看得到
+  adminLink.hidden = true;
   const top = h('header', { class: 'topbar' },
     h('a', { class: 'logo', href: '#/lobby' }, '🎰', h('span', { class: 'logo-text' }, ' 室友賭場')),
-    h('nav', {}, navBtn('#/lobby', '大廳'), navBtn('#/bank', '銀行'), navBtn('#/rank', '排行榜'), navBtn('#/rules', '規則')),
+    h('nav', {}, navBtn('#/lobby', '大廳'), navBtn('#/bank', '銀行'), navBtn('#/rank', '排行榜'), navBtn('#/rules', '規則'), adminLink),
     h('div', { class: 'wallet', onclick: () => { location.hash = '#/bank'; } }, pills.cash.el, pills.chips.el, pills.table.el, pills.debt.el),
     h('div', { class: 'user-box' }, muteBtn, userName,
       h('button', { class: 'btn small ghost', onclick: logout }, '登出')));
   const main = h('main', { class: 'main' });
   appEl.replaceChildren(top, main);
-  shell = { main, pills, userName, top };
+  shell = { main, pills, userName, top, adminLink };
   updateShell();
 }
 
@@ -116,6 +118,7 @@ function updateShell() {
   shell.pills.debt.el.hidden = !me.debt;
   shell.pills.debt.el.classList.toggle('overdue', me.overdue);
   shell.userName.textContent = me.username;
+  shell.adminLink.hidden = !me.isAdmin;
   for (const a of shell.top.querySelectorAll('.nav-link')) {
     a.classList.toggle('active', location.hash.startsWith(a.dataset.hash));
   }
@@ -175,6 +178,7 @@ async function route(force = false) {
     const r = await act('room:join', { roomId });
     if (!r) { off(); location.hash = '#/lobby'; }
   } else if (hash.startsWith('#/bank')) currentView = new BankView(shell.main);
+  else if (hash.startsWith('#/admin')) currentView = new AdminView(shell.main);
   else if (hash.startsWith('#/rank')) currentView = new RankView(shell.main);
   else if (hash.startsWith('#/rules')) currentView = new RulesView(shell.main);
   else currentView = new LobbyView(shell.main);
@@ -421,11 +425,21 @@ class BankView {
       h('div', { class: 'row gap' }, this.loanAmount, h('button', { class: 'btn primary', onclick: () => this.borrow() }, '借款')),
       this.loanPreview,
       h('p', { class: 'muted small' }, `⚠️ 逾期後利率變為 ${this.penalty} 倍，銀行每分鐘會從你的現金與籌碼強制扣款，並禁止兌換籌碼、入座與再借款。`));
+    // 兌換碼
+    this.codeInput = h('input', { class: 'code-input', placeholder: '輸入兌換碼', maxlength: 40, autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false' });
+    this.codeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.redeem(); });
+    this.redeemBtn = h('button', { class: 'btn primary', onclick: () => this.redeem() }, '兌換');
+    const fromLink = location.hash.match(/[?&]code=([^&]+)/); // 從「兌換連結」進來：自動填好
+    if (fromLink) this.codeInput.value = decodeURIComponent(fromLink[1]);
+    const redeem = h('div', { class: `panel redeem-panel ${fromLink ? 'highlight' : ''}` },
+      h('h3', {}, '🎁 兌換碼'),
+      h('div', { class: 'row gap' }, this.codeInput, this.redeemBtn),
+      h('p', { class: 'muted small' }, fromLink ? '已經幫你填好兌換碼，按「兌換」就能領取現金！' : '有兌換碼嗎？輸入後就能領取現金（大小寫、有沒有打「-」都可以）。'));
     this.loansEl = h('div', { class: 'loans' });
     this.txEl = h('div', { class: 'tx-list' });
     this.statsEl = h('div', { class: 'stats' });
     main.replaceChildren(h('div', { class: 'bank' },
-      h('div', { class: 'bank-col' }, exchange, borrow),
+      h('div', { class: 'bank-col' }, redeem, exchange, borrow),
       h('div', { class: 'bank-col' },
         h('div', { class: 'panel' }, h('h3', {}, '📄 我的貸款'), this.loansEl),
         h('div', { class: 'panel' }, h('h3', {}, '📊 我的戰績'), this.statsEl),
@@ -437,6 +451,20 @@ class BankView {
   async exchange(dir) {
     const r = await act('bank:exchange', { dir, amount: this.exAmount.value });
     if (r) { toast(dir === 'buy' ? '兌換籌碼成功' : '已兌回現金', 'success'); sound.chip(); }
+  }
+
+  async redeem() {
+    const code = this.codeInput.value.trim();
+    if (!code) { toast('請輸入兌換碼', 'error'); this.codeInput.focus(); return; }
+    this.redeemBtn.disabled = true;
+    const r = await act('code:redeem', { code });
+    this.redeemBtn.disabled = false;
+    if (!r) return;
+    this.codeInput.value = '';
+    this.codeInput.closest('.redeem-panel').classList.remove('highlight');
+    sound.win();
+    toast(`🎁 兌換成功！獲得 ${fmt(r.amount)} 現金${r.note ? `（${r.note}）` : ''}`, 'success', 5000);
+    if (location.hash.includes('code=')) history.replaceState(null, '', '#/bank');
   }
 
   async borrow() {
@@ -533,6 +561,172 @@ class BankView {
   }
 }
 
+// ---------------- 管理：兌換碼 ----------------
+const CODE_STATUS = { active: ['可使用', 'good'], used: ['已用完', 'muted'], expired: ['已過期', 'muted'], disabled: ['已停用', 'bad'] };
+const EXPIRY_OPTIONS = [['0', '永久有效'], ['1', '1 小時'], ['24', '24 小時'], ['72', '3 天'], ['168', '7 天'], ['720', '30 天']];
+const redeemLink = (code) => `${location.origin}${location.pathname}#/bank?code=${encodeURIComponent(code)}`;
+const fmtDate = (t) => new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+class AdminView {
+  constructor(main) {
+    this.main = main;
+    this.offCodes = on('codes:changed', () => this.scheduleLoad());
+    this.render();
+  }
+
+  render() {
+    this.isAdmin = !!(state.me && state.me.isAdmin);
+    if (!this.isAdmin) {
+      this.main.replaceChildren(h('div', { class: 'admin-page' }, h('div', { class: 'panel' },
+        h('h2', {}, '🔒 管理'),
+        h('p', {}, '只有管理員可以產生兌換碼。'),
+        h('p', { class: 'muted small' }, '設定方法：在伺服器加上環境變數 ADMIN_USERS=你的玩家名稱（多個用逗號隔開），伺服器重新啟動後就會看到這一頁。線上版在 Render 服務的 Environment 頁面設定。'))));
+      return;
+    }
+    const num = (value, min) => h('input', { type: 'number', value, min, inputmode: 'numeric' });
+    this.amount = num(100000, 1);
+    this.count = num(1, 1);
+    this.maxUses = num(1, 0);
+    this.expiry = h('select', {}, EXPIRY_OPTIONS.map(([v, label]) => h('option', { value: v }, label)));
+    this.custom = h('input', { placeholder: '留空＝自動產生，例如 K7PM-9QXA', maxlength: 30, autocomplete: 'off' });
+    this.note = h('input', { placeholder: '例如：期中考加油', maxlength: 30 });
+    this.preview = h('div', { class: 'muted small code-preview' });
+    for (const el of [this.amount, this.count, this.maxUses, this.custom]) el.addEventListener('input', () => this.updatePreview());
+    this.custom.addEventListener('input', () => { if (this.custom.value.trim()) this.count.value = 1; });
+    const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label), input, hint ? h('small', { class: 'muted' }, hint) : null);
+    const quick = (label, v) => h('button', { class: 'btn small ghost', onclick: () => { this.amount.value = v; this.updatePreview(); } }, label);
+    this.resultEl = h('div');
+    this.listEl = h('div', { class: 'code-list' }, h('div', { class: 'muted' }, '讀取中…'));
+    this.main.replaceChildren(h('div', { class: 'admin-page' },
+      h('div', { class: 'panel' },
+        h('h3', {}, '🎁 產生兌換碼'),
+        h('p', { class: 'muted small' }, '玩家到「銀行」輸入兌換碼，現金就會直接入帳。同一個兌換碼，每個帳號只能兌換一次。'),
+        h('div', { class: 'form-grid' },
+          field('每個兌換碼送的現金', this.amount),
+          field('要產生幾個', this.count, '1 ~ 100 個'),
+          field('每個碼可以兌換幾次', this.maxUses, '1 = 一次性；0 = 不限次數'),
+          field('有效期限', this.expiry),
+          field('自訂兌換碼（選填）', this.custom, '3 ~ 20 個中英文或數字'),
+          field('備註（選填）', this.note, '玩家兌換時會看到')),
+        h('div', { class: 'row gap wrap' }, quick('10萬', 100000), quick('50萬', 500000), quick('100萬', 1000000), quick('500萬', 5000000), quick('1000萬', 10000000)),
+        this.preview,
+        h('div', { class: 'row gap' }, h('button', { class: 'btn primary', onclick: () => this.create() }, '產生兌換碼')),
+        this.resultEl),
+      h('div', { class: 'panel' },
+        h('div', { class: 'section-head' }, h('h3', {}, '📋 兌換碼列表'),
+          h('div', { class: 'row gap' },
+            h('button', { class: 'btn small', onclick: () => this.load() }, '重新整理'),
+            h('button', { class: 'btn small ghost', onclick: () => this.purge() }, '清除已用完、過期的'))),
+        this.listEl)));
+    this.updatePreview();
+    this.load();
+  }
+
+  onMe() {
+    if (!!(state.me && state.me.isAdmin) !== this.isAdmin) this.render();
+  }
+
+  updatePreview() {
+    const amount = Number(this.amount.value) || 0;
+    const count = this.custom.value.trim() ? 1 : Number(this.count.value) || 0;
+    const uses = Number(this.maxUses.value);
+    if (!(amount > 0 && count > 0)) { this.preview.textContent = ''; return; }
+    const per = uses > 0 ? `每個碼最多 ${fmt(uses)} 人兌換` : '每個碼不限人數';
+    const total = uses > 0 ? `，最多發出 ${fmt(amount * count * uses)} 現金` : '';
+    this.preview.textContent = `將產生 ${count} 個兌換碼，每個 ${fmt(amount)}；${per}${total}。`;
+  }
+
+  async create() {
+    const r = await act('admin:codes:create', {
+      amount: this.amount.value,
+      count: this.custom.value.trim() ? 1 : this.count.value,
+      maxUses: this.maxUses.value,
+      expiresInHours: Number(this.expiry.value),
+      note: this.note.value,
+      custom: this.custom.value,
+    });
+    if (!r) return;
+    sound.chip();
+    this.custom.value = '';
+    this.showCreated(r.codes);
+    this.load();
+  }
+
+  showCreated(codes) {
+    const all = codes.map((c) => c.code).join('\n');
+    this.resultEl.replaceChildren(h('div', { class: 'code-created' },
+      h('div', { class: 'row gap wrap' },
+        h('b', {}, `✅ 已產生 ${codes.length} 個兌換碼（每個 ${fmt(codes[0].amount)}）`),
+        h('button', { class: 'btn small primary', onclick: () => copyText(all, codes.length > 1 ? '已複製全部兌換碼' : '已複製兌換碼') }, codes.length > 1 ? '全部複製' : '複製')),
+      h('div', { class: 'muted small' }, '「複製連結」傳給朋友，點開登入後會自動填好兌換碼。'),
+      h('div', { class: 'code-chips' }, codes.map((c) => h('div', { class: 'code-chip' },
+        h('code', {}, c.code),
+        h('button', { class: 'btn small ghost', onclick: () => copyText(c.code, '已複製兌換碼') }, '複製'),
+        h('button', { class: 'btn small ghost', onclick: () => copyText(redeemLink(c.code), '已複製兌換連結') }, '複製連結'))))));
+  }
+
+  // 有人兌換時伺服器會通知，稍微合併一下再重新讀取
+  scheduleLoad() {
+    clearTimeout(this.loadTimer);
+    this.loadTimer = setTimeout(() => this.load(), 300);
+  }
+
+  async load() {
+    if (!this.isAdmin) return;
+    const r = await act('admin:codes');
+    if (r) this.renderList(r.codes);
+  }
+
+  renderList(codes) {
+    if (!codes.length) {
+      this.listEl.replaceChildren(h('div', { class: 'muted' }, '還沒有兌換碼，用上面的表單產生一個吧！'));
+      return;
+    }
+    const now = clock.now();
+    this.listEl.replaceChildren(...codes.map((c) => {
+      const [label, cls] = CODE_STATUS[c.status] || ['', ''];
+      const uses = c.maxUses > 0 ? `已兌換 ${c.uses}/${c.maxUses}` : `已兌換 ${c.uses} 次（不限次數）`;
+      let expiry = '永久有效';
+      const left = c.expiresAt ? c.expiresAt - now : 0;
+      if (c.expiresAt) expiry = left <= 0 ? `${fmtDate(c.expiresAt)} 已過期` : left > 48 * 3600_000 ? `約 ${Math.round(left / 86400_000)} 天後到期` : `${fmtDuration(left)}後到期`;
+      return h('div', { class: `code-item ${c.status}` },
+        h('div', { class: 'code-top' },
+          h('code', {}, c.code),
+          h('b', { class: 'gold' }, `💵 ${fmt(c.amount)}`),
+          h('span', { class: `code-status ${cls}` }, label)),
+        h('div', { class: 'muted small' }, [uses, expiry, c.note ? `備註：${c.note}` : null, `${fmtDate(c.createdAt)} 由 ${c.createdBy || '?'} 建立`].filter(Boolean).join(' · ')),
+        c.redeemed.length ? h('div', { class: 'small code-redeemers' }, '兌換者：', c.redeemed.map((x) => `${x.name}（${fmtDate(x.t)}）`).join('、')) : null,
+        h('div', { class: 'row gap wrap code-actions' },
+          h('button', { class: 'btn small ghost', onclick: () => copyText(c.code, '已複製兌換碼') }, '複製'),
+          h('button', { class: 'btn small ghost', onclick: () => copyText(redeemLink(c.code), '已複製兌換連結') }, '複製連結'),
+          h('button', { class: 'btn small', onclick: () => this.toggle(c) }, c.status === 'disabled' ? '重新啟用' : '停用'),
+          h('button', { class: 'btn small danger', onclick: () => this.remove(c) }, '刪除')));
+    }));
+  }
+
+  async toggle(c) {
+    const r = await act('admin:codes:disable', { key: c.key, disabled: c.status !== 'disabled' });
+    if (r) toast(c.status === 'disabled' ? `已重新啟用 ${c.code}` : `已停用 ${c.code}`, 'success');
+  }
+
+  async remove(c) {
+    if (!(await confirmBox('刪除兌換碼', `確定要刪除 ${c.code} 嗎？刪除後就不能再兌換（已經兌換的人不受影響）。`, '刪除', 'danger'))) return;
+    const r = await act('admin:codes:delete', { key: c.key });
+    if (r) toast(`已刪除 ${c.code}`, 'success');
+  }
+
+  async purge() {
+    if (!(await confirmBox('清除兌換碼', '要把「已用完」和「已過期」的兌換碼從列表刪掉嗎？（停用的會保留）', '清除', 'danger'))) return;
+    const r = await act('admin:codes:purge');
+    if (r) toast(r.removed ? `已清除 ${r.removed} 個兌換碼` : '沒有需要清除的兌換碼', 'success');
+  }
+
+  destroy() {
+    this.offCodes();
+    clearTimeout(this.loadTimer);
+  }
+}
+
 // ---------------- 排行榜 ----------------
 class RankView {
   constructor(main) {
@@ -579,6 +773,9 @@ class RulesView {
         ...plans.map((p) => `${p.name}：${p.hours} 小時內還清，每小時 ${(p.ratePerHour * 100).toFixed(1)}% 複利。`),
         `信用額度 ${fmt(L ? L.bank.creditLimit : 0)}（包含利息）。可隨時部分還款或全部還清。`,
         `逾期後利率變成 ${L ? L.bank.penaltyMultiplier : 3} 倍，銀行每分鐘從你的現金、籌碼強制扣款，且禁止兌換籌碼、入座與再借款。`),
+      sec('🎁 兌換碼',
+        '到「銀行」最上面的「兌換碼」輸入兌換碼，就能領取現金；大小寫、有沒有打「-」都可以。',
+        '兌換碼由管理員產生，可能有使用次數或期限；同一個兌換碼，每個帳號只能兌換一次。'),
       sec('🤖 人機練習',
         '大廳的「人機練習」可以跟電腦對戰：德州撲克 1~8 位電腦、大老二 1~3 位電腦，難度分簡單 / 普通 / 困難。',
         '使用練習籌碼，免費而且可以無限補充；輸贏完全不影響現金、籌碼、排行榜、戰績與交易紀錄。',

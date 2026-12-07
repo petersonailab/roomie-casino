@@ -15,6 +15,12 @@ function int(n) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const stackSig = (stacks) => JSON.stringify([...stacks.entries()].sort());
 
+// 兌換碼比對時統一格式：全形轉半形、去掉空白與連字號、英文轉大寫（輸入時怎麼打都可以）
+function normCode(s) {
+  return String(s || '').normalize('NFKC').replace(/[\s\-_]/g, '').toUpperCase();
+}
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // 去掉容易看錯的 0、O、1、I、L
+
 class Store extends EventEmitter {
   // opts：存檔路徑字串，或 { file, databaseUrl }
   constructor(opts = config.DATA_FILE) {
@@ -24,6 +30,7 @@ class Store extends EventEmitter {
     this.users = new Map(); // id -> user
     this.byName = new Map(); // lowercase username -> id
     this.tokens = new Map(); // token -> id
+    this.codes = new Map(); // 兌換碼（比對用的 key）-> 兌換碼資料
     this.tableStackProvider = () => new Map();
     this.saveTimer = null;
     this.loaded = false;
@@ -81,6 +88,10 @@ class Store extends EventEmitter {
       this.byName.set(u.username.toLowerCase(), u.id);
       for (const t of u.tokens || []) this.tokens.set(t, u.id);
     }
+    for (const c of (raw && raw.codes) || []) {
+      c.redeemed = c.redeemed || [];
+      this.codes.set(c.key, c);
+    }
     this.loaded = true;
     if (changed) this.markDirty();
   }
@@ -103,7 +114,7 @@ class Store extends EventEmitter {
     for (const u of this.users.values()) u.atTable = stacks.get(u.id) || 0;
     this.lastStackSig = stackSig(stacks);
     this.dirty = false;
-    const json = JSON.stringify({ version: 1, savedAt: Date.now(), users: [...this.users.values()] });
+    const json = JSON.stringify({ version: 1, savedAt: Date.now(), users: [...this.users.values()], codes: [...this.codes.values()] });
     if (this.backend.sync) {
       this.backend.save(json);
       return Promise.resolve();
@@ -390,6 +401,120 @@ class Store extends EventEmitter {
     }
   }
 
+  // ---------- 兌換碼 ----------
+  // 管理員產生兌換碼：每個碼送多少現金、產生幾個、每個碼可以被兌換幾次（0 = 不限）、幾小時後過期（0 = 永久）
+  createCodes(opts, createdBy) {
+    const C = config.CODES;
+    const amount = int(opts.amount);
+    const count = opts.count === undefined || opts.count === '' ? 1 : int(opts.count);
+    const maxUses = opts.maxUses === undefined || opts.maxUses === '' ? 1 : int(opts.maxUses);
+    const hours = Number(opts.expiresInHours) || 0;
+    const note = String(opts.note || '').trim().slice(0, 30);
+    const custom = String(opts.custom || '').trim().slice(0, 30);
+    if (!(amount >= 1 && amount <= C.MAX_AMOUNT)) throw new Error(`金額要在 1 ~ ${C.MAX_AMOUNT.toLocaleString()} 之間`);
+    if (!(count >= 1 && count <= C.MAX_BATCH)) throw new Error(`一次可以產生 1 ~ ${C.MAX_BATCH} 個`);
+    if (!(maxUses >= 0 && maxUses <= C.MAX_USES)) throw new Error(`可兌換次數要在 0 ~ ${C.MAX_USES.toLocaleString()} 之間（0 = 不限）`);
+    if (!(hours >= 0 && hours <= 24 * 366)) throw new Error('有效期限不正確');
+    if (custom && count !== 1) throw new Error('自訂兌換碼一次只能產生 1 個');
+    const now = Date.now();
+    const make = (key, code) => {
+      const c = {
+        key, code, amount, maxUses, uses: 0, redeemed: [],
+        expiresAt: hours > 0 ? now + hours * HOUR : null,
+        note, createdAt: now, createdBy, disabled: false,
+      };
+      this.codes.set(key, c);
+      return c;
+    };
+    const out = [];
+    if (custom) {
+      const key = normCode(custom);
+      if (!/^[\p{L}\p{N}]{3,20}$/u.test(key)) throw new Error('自訂兌換碼要 3 ~ 20 個字（中英文、數字）');
+      if (this.codes.has(key)) throw new Error('這個兌換碼已經存在');
+      out.push(make(key, custom));
+    } else {
+      for (let i = 0; i < count; i++) {
+        let key;
+        do {
+          key = '';
+          for (let k = 0; k < 8; k++) key += CODE_CHARS[crypto.randomInt(CODE_CHARS.length)];
+        } while (this.codes.has(key));
+        out.push(make(key, `${key.slice(0, 4)}-${key.slice(4)}`));
+      }
+    }
+    this.markDirty();
+    return out;
+  }
+
+  codeStatus(c, now = Date.now()) {
+    if (c.disabled) return 'disabled';
+    if (c.expiresAt && now > c.expiresAt) return 'expired';
+    if (c.maxUses > 0 && c.uses >= c.maxUses) return 'used';
+    return 'active';
+  }
+
+  // 玩家兌換：現金直接入帳；同一個碼每個帳號只能兌換一次
+  redeemCode(userId, input) {
+    const u = this.get(userId);
+    const key = normCode(input);
+    if (!key) throw new Error('請輸入兌換碼');
+    const c = this.codes.get(key);
+    if (!c) throw new Error('兌換碼不存在，請確認有沒有打錯');
+    if (c.redeemed.some((r) => r.userId === u.id)) throw new Error('你已經兌換過這個兌換碼了');
+    const status = this.codeStatus(c);
+    if (status === 'disabled') throw new Error('這個兌換碼已經停用');
+    if (status === 'expired') throw new Error('這個兌換碼已經過期');
+    if (status === 'used') throw new Error('這個兌換碼已經被兌換完了');
+    c.uses++;
+    c.redeemed.push({ userId: u.id, t: Date.now() });
+    u.cash += c.amount;
+    this.addTx(u, 'redeem', c.amount, `兌換碼 ${c.code}${c.note ? `（${c.note}）` : ''}`);
+    this.changed(u);
+    return { amount: c.amount, code: c.code, note: c.note };
+  }
+
+  listCodes() {
+    const now = Date.now();
+    const name = (id) => (this.get(id) ? this.get(id).username : '（已刪除的帳號）');
+    return [...this.codes.values()].sort((a, b) => b.createdAt - a.createdAt).map((c) => ({
+      key: c.key,
+      code: c.code,
+      amount: c.amount,
+      maxUses: c.maxUses,
+      uses: c.uses,
+      expiresAt: c.expiresAt,
+      note: c.note,
+      createdAt: c.createdAt,
+      createdBy: c.createdBy ? name(c.createdBy) : '',
+      status: this.codeStatus(c, now),
+      redeemed: c.redeemed.slice(-50).map((r) => ({ name: name(r.userId), t: r.t })),
+    }));
+  }
+
+  setCodeDisabled(key, disabled) {
+    const c = this.codes.get(normCode(key));
+    if (!c) throw new Error('找不到這個兌換碼');
+    c.disabled = !!disabled;
+    this.markDirty();
+  }
+
+  deleteCode(key) {
+    if (!this.codes.delete(normCode(key))) throw new Error('找不到這個兌換碼');
+    this.markDirty();
+  }
+
+  // 清掉已經用完、過期的兌換碼（停用的保留，可以再啟用）
+  purgeCodes() {
+    const now = Date.now();
+    let n = 0;
+    for (const [key, c] of this.codes) {
+      const s = this.codeStatus(c, now);
+      if (s === 'used' || s === 'expired') { this.codes.delete(key); n++; }
+    }
+    if (n) this.markDirty();
+    return n;
+  }
+
   // ---------- 統計 ----------
   recordHoldem(userId, delta, wonPot) {
     const u = this.get(userId);
@@ -475,4 +600,4 @@ class Store extends EventEmitter {
   }
 }
 
-module.exports = { Store };
+module.exports = { Store, normCode };

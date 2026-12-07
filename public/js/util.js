@@ -63,6 +63,25 @@ export function toast(text, kind = 'info', ms = 3200) {
   setTimeout(() => el.remove(), ms + 400);
 }
 
+// 複製文字：https 用 Clipboard API；區域網路的 http 網址沒有這個 API，改用舊方法
+export async function copyText(text, okMsg = '已複製') {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = h('textarea', { style: { position: 'fixed', top: '-1000px', opacity: '0' } }, text);
+      document.body.append(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (!ok) throw new Error('copy failed');
+    }
+    toast(okMsg, 'success');
+  } catch {
+    toast('無法自動複製，請手動選取文字複製', 'error');
+  }
+}
+
 // ---------- 對話框 ----------
 export function modal({ title, body, actions = [], onClose, wide = false }) {
   const close = () => {

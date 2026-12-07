@@ -32,6 +32,18 @@ module.exports = {
 
   EMPTY_ROOM_TTL_MS: 5 * 60_000, // 玩家自建房間無人後多久刪除
 
+  // 管理員（可以產生兌換碼）：玩家名稱，多個用逗號隔開。
+  // 線上版在 Render 的 Environment 加上 ADMIN_USERS；自己電腦開伺服器也可以直接改下面這行，例如 'ADMIN_USERS || "小明,阿華"'
+  ADMIN_USERS: (process.env.ADMIN_USERS || '').split(',').map((s) => s.trim()).filter(Boolean),
+
+  // 兌換碼
+  CODES: {
+    MAX_AMOUNT: 1_000_000_000, // 每個兌換碼最多送多少現金
+    MAX_BATCH: 100, // 一次最多產生幾個
+    MAX_USES: 10_000, // 每個碼最多可以被兌換幾次（0 = 不限）
+    FAIL_LIMIT: 5, // 每分鐘最多輸錯幾次（防止亂猜）
+  },
+
   // 快發訊息（在桌子中央跳出大字），想加想改直接編輯這裡
   QUICK_MESSAGES: [
     '賭你不敢跟 😏',
