@@ -28,6 +28,9 @@ module.exports = {
     { type: 'holdem', name: '德州撲克・小額桌', settings: { sb: 500, bb: 1000, ante: 0, maxSeats: 9, actionTime: 30 } },
     { type: 'holdem', name: '德州撲克・高額桌', settings: { sb: 5000, bb: 10000, ante: 1000, maxSeats: 6, actionTime: 30 } },
     { type: 'bigtwo', name: '大老二・每張 1,000', settings: { stake: 1000, maxSeats: 4, actionTime: 30, allowFlush: true, bombs: false } },
+    // 麻將：底 30 萬 / 台 10 萬、底 50 萬 / 台 20 萬；缺人可以加入電腦補位
+    { type: 'mahjong', name: '麻將・30/10', settings: { base: 300_000, perTai: 100_000, actionTime: 20 } },
+    { type: 'mahjong', name: '麻將・50/20', settings: { base: 500_000, perTai: 200_000, actionTime: 20 } },
   ],
 
   EMPTY_ROOM_TTL_MS: 5 * 60_000, // 玩家自建房間無人後多久刪除
@@ -65,6 +68,7 @@ module.exports = {
   PRACTICE: {
     HOLDEM: { sb: 500, bb: 1000, ante: 0, minBuyIn: 20_000, maxBuyIn: 200_000, actionTime: 30 },
     BIGTWO: { stake: 1000, minBuyIn: 39_000, maxBuyIn: 500_000, actionTime: 30, allowFlush: true, bombs: false },
+    MAHJONG: { base: 300_000, perTai: 100_000, minBuyIn: 1_500_000, maxBuyIn: 30_000_000, actionTime: 20 },
     IDLE_TTL_MS: 2 * 60_000, // 離開練習房多久後自動關閉
   },
 };

@@ -3,6 +3,7 @@
 const { newDeck } = require('./cards');
 const { evaluate } = require('./holdem-eval');
 const R = require('../shared/bigtwo-rules');
+const M = require('../shared/mahjong-rules');
 
 const BOT_NAMES = ['小美', '阿明', '老王', '阿嬤', '菜鳥', '老司機', '阿呆', '小胖', '阿珠', '大頭'];
 const LEVELS = ['easy', 'normal', 'hard'];
@@ -142,6 +143,103 @@ function bigtwoDecision(s) {
   return { cards: choice.cards };
 }
 
+// ---------------- 麻將 ----------------
+// 想法：向聽數（還差幾張聽牌）越小越好；一樣的話，看能讓手牌變好的牌還剩幾張（進張）。
+// visible：桌上大家看得到的牌（河裡、吃碰出去的）各幾張，用來算剩幾張和哪些牌比較安全。
+const MJ_SKILL = {
+  easy: { mistake: 0.35, claimSkip: 0.3 },
+  normal: { mistake: 0.08, claimSkip: 0.05 },
+  hard: { mistake: 0, claimSkip: 0 },
+};
+
+// 3n+1 張的手牌：向聽數與進張數
+function mjEval(hand, meldCount, visible) {
+  const s = M.shanten(hand, meldCount);
+  if (s < 0) return { s, uke: 0 };
+  const mine = M.counts(hand);
+  let uke = 0;
+  for (let i = 0; i < 34; i++) {
+    const left = 4 - mine[i] - (visible ? visible[i] : 0);
+    if (left <= 0) continue;
+    if (M.shanten([...hand, M.TILES[i]], meldCount) < s) uke += left;
+  }
+  return { s, uke };
+}
+
+// 要打哪一張：回傳 { tile, s, uke }
+function mjBestDiscard(hand, meldCount, visible, level = 'normal') {
+  const skill = MJ_SKILL[level] || MJ_SKILL.normal;
+  const options = [];
+  for (const t of new Set(hand)) {
+    const rest = M.removeTiles(hand, [t]);
+    const e = mjEval(rest, meldCount, visible);
+    // 一樣好的時候：先丟字牌、么九；困難的電腦還會挑別人打過的牌（比較安全）
+    let tie = 0;
+    if (M.isHonor(t)) tie += 2;
+    else if (M.numOf(t) === 1 || M.numOf(t) === 9) tie += 1;
+    if (level === 'hard' && visible) tie += visible[M.INDEX[t]] * 0.6;
+    options.push({ tile: t, s: e.s, uke: e.uke, tie });
+  }
+  options.sort((a, b) => a.s - b.s || b.uke - a.uke || b.tie - a.tie);
+  if (Math.random() < skill.mistake && options.length > 1) {
+    // 偶爾打錯：從還不算太差的選項裡隨便挑
+    const ok = options.filter((o) => o.s <= options[0].s + 1);
+    return ok[Math.floor(Math.random() * ok.length)];
+  }
+  return options[0];
+}
+
+// 輪到自己：{ action: 'tsumo' } | { action: 'kong', tile } | { action: 'discard', tile }
+// s：hand（含剛摸的牌）, melds, options（turnOptions：canTsumo, kongs）, visible, level
+function mahjongTurn(s) {
+  if (s.options && s.options.canTsumo) return { action: 'tsumo' };
+  const meldCount = s.melds.length;
+  const level = s.level || 'normal';
+  const now = mjBestDiscard(s.hand, meldCount, s.visible, level);
+  // 槓：槓完手牌不會變差就槓（多摸一張、多一個暗刻）
+  for (const k of (s.options && s.options.kongs) || []) {
+    const rest = M.removeTiles(s.hand, k.kind === 'concealed' ? [k.tile, k.tile, k.tile, k.tile] : [k.tile]);
+    if (!rest) continue;
+    const after = M.shanten(rest, k.kind === 'concealed' ? meldCount + 1 : meldCount);
+    if (after <= now.s && !(level === 'easy' && Math.random() < 0.5)) return { action: 'kong', tile: k.tile };
+  }
+  return { action: 'discard', tile: now.tile };
+}
+
+// 別人打牌時：{ action: 'win'|'pung'|'kong'|'chow'|'pass', tiles? }
+// s：hand（3n+1 張）, melds, tile, options（win, pung, kong, chows）, visible, level
+function mahjongClaim(s) {
+  const o = s.options || {};
+  if (o.win) return { action: 'win' };
+  const level = s.level || 'normal';
+  const skill = MJ_SKILL[level] || MJ_SKILL.normal;
+  const meldCount = s.melds.length;
+  const before = mjEval(s.hand, meldCount, s.visible);
+  if (Math.random() < skill.claimSkip) return { action: 'pass' };
+  // 明槓：槓完不會變差就槓
+  if (o.kong) {
+    const rest = M.removeTiles(s.hand, [s.tile, s.tile, s.tile]);
+    if (rest && M.shanten(rest, meldCount + 1) <= before.s) return { action: 'kong' };
+  }
+  // 吃、碰：吃碰完再打一張，要比現在好（向聽數變少）才做；字牌的刻子（有台）不變差也碰
+  let best = null;
+  const tryMeld = (action, used, tiles) => {
+    const rest = M.removeTiles(s.hand, used);
+    if (!rest || !rest.length) return;
+    const d = mjBestDiscard(rest, meldCount + 1, s.visible, 'hard');
+    const valuable = action === 'pung' && M.isHonor(s.tile);
+    const gain = before.s - d.s;
+    if (gain > 0 || (valuable && gain >= 0)) {
+      const score = gain * 100 + d.uke + (valuable ? 50 : 0) + (action === 'pung' ? 1 : 0);
+      if (!best || score > best.score) best = { score, action, tiles };
+    }
+  };
+  if (o.pung) tryMeld('pung', [s.tile, s.tile]);
+  for (const pair of o.chows || []) tryMeld('chow', pair, pair);
+  if (best) return { action: best.action, tiles: best.tiles };
+  return { action: 'pass' };
+}
+
 // 電腦偶爾會用快發訊息嗆聲
 const CHATTER = {
   bigWin: ['不好意思贏太多 🤑', '哎呀運氣好而已 🍀', '穩了穩了 😎'],
@@ -154,4 +252,7 @@ function chatter(kind, chance) {
   return list[Math.floor(Math.random() * list.length)];
 }
 
-module.exports = { BOT_NAMES, LEVELS, estimateEquity, holdemDecision, bigtwoDecision, chatter };
+module.exports = {
+  BOT_NAMES, LEVELS, estimateEquity, holdemDecision, bigtwoDecision, chatter,
+  mahjongTurn, mahjongClaim, mjBestDiscard,
+};

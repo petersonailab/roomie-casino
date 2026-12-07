@@ -24,6 +24,7 @@ const PRACTICE_STORE = Object.freeze({
   logTable() {},
   recordHoldem() {},
   recordBigTwo() {},
+  recordMahjong() {},
 });
 
 class BaseTable {

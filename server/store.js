@@ -157,6 +157,7 @@ class Store extends EventEmitter {
     return {
       holdemHands: 0, holdemWins: 0, holdemNet: 0, holdemBiggestPot: 0,
       bigtwoGames: 0, bigtwoWins: 0, bigtwoNet: 0,
+      mahjongGames: 0, mahjongWins: 0, mahjongNet: 0,
     };
   }
 
@@ -537,6 +538,15 @@ class Store extends EventEmitter {
     this.markDirty();
   }
 
+  recordMahjong(userId, delta, won) {
+    const u = this.get(userId);
+    if (!u) return;
+    u.stats.mahjongGames++;
+    u.stats.mahjongNet += delta;
+    if (won) u.stats.mahjongWins++;
+    this.markDirty();
+  }
+
   // ---------- 對外資料 ----------
   changed(u) {
     this.markDirty();
@@ -597,6 +607,9 @@ class Store extends EventEmitter {
         games: u.stats.bigtwoGames,
         holdemWins: u.stats.holdemWins, // 贏得底池（含平分）的手數
         bigtwoWins: u.stats.bigtwoWins, // 第一個出完的局數
+        mahjongNet: u.stats.mahjongNet,
+        mahjongGames: u.stats.mahjongGames,
+        mahjongWins: u.stats.mahjongWins, // 胡牌的局數
       };
     }).sort((a, b) => b.netWorth - a.netWorth);
   }

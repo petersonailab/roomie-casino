@@ -8,6 +8,7 @@ const config = require('./config');
 const { Store } = require('./store');
 const { HoldemTable } = require('./holdem');
 const { BigTwoTable } = require('./bigtwo');
+const { MahjongTable } = require('./mahjong');
 const { BOT_NAMES, LEVELS: BOT_LEVELS } = require('./bots');
 
 function createApp({
@@ -130,7 +131,7 @@ function createApp({
 
   function createRoom({ type, name, settings, permanent = false, createdBy = null, practice = null }) {
     const id = 'r' + (++roomSeq);
-    const Cls = type === 'holdem' ? HoldemTable : type === 'bigtwo' ? BigTwoTable : null;
+    const Cls = { holdem: HoldemTable, bigtwo: BigTwoTable, mahjong: MahjongTable }[type] || null;
     if (!Cls) throw new Error('未知的遊戲類型');
     const t = new Cls({ id, name, settings, store, permanent, createdBy, practice });
     t.onChange = () => broadcastTable(t);
@@ -345,18 +346,19 @@ function createApp({
     // ---------- 人機練習：練習籌碼、私人房間、不影響真實資金 ----------
     on('practice:start', ({ type, bots: botCount, level }) => {
       const u = user();
-      if (type !== 'holdem' && type !== 'bigtwo') throw new Error('未知的遊戲類型');
+      if (!['holdem', 'bigtwo', 'mahjong'].includes(type)) throw new Error('未知的遊戲類型');
       const maxBots = type === 'holdem' ? 8 : 3;
-      const n = Math.min(maxBots, Math.max(1, Math.floor(Number(botCount)) || 1));
+      // 麻將一定要 4 個人：固定 3 位電腦
+      const n = type === 'mahjong' ? 3 : Math.min(maxBots, Math.max(1, Math.floor(Number(botCount)) || 1));
       const lv = BOT_LEVELS.includes(level) ? level : 'normal';
       // 一個人同時只有一間練習房：開新的就把舊的關掉
       for (const old of [...rooms.values()]) if (old.practice && old.ownerId === u.id) destroyRoom(old);
       const settings = type === 'holdem'
         ? { ...config.PRACTICE.HOLDEM, maxSeats: n + 1 }
-        : { ...config.PRACTICE.BIGTWO, maxSeats: n + 1 };
+        : type === 'bigtwo' ? { ...config.PRACTICE.BIGTWO, maxSeats: n + 1 } : { ...config.PRACTICE.MAHJONG };
       const t = createRoom({ type, name: `🤖 ${u.username} 的人機練習`, settings, practice: { ownerId: u.id, level: lv } });
       t.sit(u, 0, t.settings.maxBuyIn); // 練習籌碼：不會從你的籌碼扣
-      if (type === 'bigtwo') t.seats[0].ready = true;
+      if (type !== 'holdem') t.seats[0].ready = true;
       const names = [...BOT_NAMES].sort(() => Math.random() - 0.5);
       for (let k = 1; k <= n; k++) t.addBot(k, names[k - 1]);
       t.addLog(`🤖 人機練習開始（${n} 位電腦，難度：${{ easy: '簡單', normal: '普通', hard: '困難' }[lv]}）。使用練習籌碼，不影響真實資金。`, 'hand');
@@ -412,6 +414,30 @@ function createApp({
       const t = currentTable();
       if (t.type !== 'bigtwo') throw new Error('這不是大老二桌');
       t.setAuto(socket.data.userId, !!value);
+    });
+
+    // 麻將
+    const mahjongTable = () => {
+      const t = currentTable();
+      if (t.type !== 'mahjong') throw new Error('這不是麻將桌');
+      return t;
+    };
+    on('mahjong:discard', ({ tile }) => { mahjongTable().discard(socket.data.userId, tile); });
+    on('mahjong:tsumo', () => { mahjongTable().tsumo(socket.data.userId); });
+    on('mahjong:kong', ({ tile }) => { mahjongTable().kong(socket.data.userId, tile); });
+    on('mahjong:claim', ({ action, tiles }) => { mahjongTable().claim(socket.data.userId, action, tiles); });
+    on('mahjong:ready', ({ value }) => { mahjongTable().setReady(socket.data.userId, !!value); });
+    on('mahjong:auto', ({ value }) => { mahjongTable().setAuto(socket.data.userId, !!value); });
+    // 缺人時：坐在桌上的玩家可以請電腦補位，或請電腦離開
+    on('mahjong:addBot', ({ seat }) => {
+      const t = mahjongTable();
+      if (t.seatOf(socket.data.userId) < 0) throw new Error('要先坐下才能加入電腦');
+      t.addBot(seat);
+    });
+    on('mahjong:removeBot', ({ seat }) => {
+      const t = mahjongTable();
+      if (t.seatOf(socket.data.userId) < 0) throw new Error('要先坐下才能請電腦離開');
+      t.removeBot(seat);
     });
 
     on('chat', ({ text }) => {

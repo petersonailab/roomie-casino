@@ -3,6 +3,7 @@ import { h, $, fmt, fmtWan, fmtDuration, fmtTime, toast, modal, confirmBox, copy
 import { socket, state, send, act, on } from './net.js';
 import { HoldemView } from './holdem.js';
 import { BigTwoView } from './bigtwo.js';
+import { MahjongView } from './mahjong.js';
 
 const appEl = $('#app');
 let shell = null; // { main, pills }
@@ -171,7 +172,7 @@ async function route(force = false) {
       if (tbl.id !== roomId || currentRoute !== hash) return;
       off();
       destroyView();
-      const V = tbl.type === 'bigtwo' ? BigTwoView : HoldemView;
+      const V = { bigtwo: BigTwoView, mahjong: MahjongView }[tbl.type] || HoldemView;
       currentView = new V(shell.main, roomId);
       currentView.update(tbl);
     });
@@ -255,7 +256,7 @@ class LobbyView {
       return h('div', { class: 'room-group' },
         h('h3', {}, title),
         h('div', { class: 'room-grid' }, rooms.length ? rooms.map((r) => h('a', { class: `room-card ${r.type}`, href: `#/room/${r.id}` },
-          h('div', { class: 'room-name' }, r.type === 'holdem' ? '♠ ' : '♦ ', r.name),
+          h('div', { class: 'room-name' }, { holdem: '♠ ', bigtwo: '♦ ', mahjong: '🀄 ' }[r.type], r.name),
           h('div', { class: 'room-meta' }, r.type === 'holdem' ? '盲注 ' : '', r.stakes),
           h('div', { class: 'room-meta muted' }, '買入 ', r.buyIn),
           h('div', { class: 'room-players' },
@@ -264,7 +265,7 @@ class LobbyView {
             h('span', { class: 'room-status' }, r.status)),
           r.seated.length ? h('div', { class: 'room-names muted' }, r.seated.join('、')) : null)) : h('div', { class: 'muted' }, '目前沒有房間')));
     };
-    this.roomsEl.replaceChildren(group('holdem', '德州撲克'), group('bigtwo', '大老二'));
+    this.roomsEl.replaceChildren(group('holdem', '德州撲克'), group('bigtwo', '大老二'), group('mahjong', '麻將（台灣十六張）'));
     this.onlineEl.replaceChildren(...L.online.map((n) => h('span', { class: 'online-name' }, '● ', n)));
   }
 
@@ -279,20 +280,30 @@ function practiceDialog() {
   let level = 'normal';
   const countSel = h('select', { class: 'practice-select' });
   const fillCounts = () => {
+    if (type === 'mahjong') {
+      // 麻將一定 4 個人：固定 3 位電腦
+      countSel.replaceChildren(h('option', { value: 3, selected: true }, '3 位電腦（麻將固定 4 人）'));
+      countSel.disabled = true;
+      return;
+    }
+    countSel.disabled = false;
     const max = type === 'holdem' ? 8 : 3;
-    const def = type === 'holdem' ? 3 : 3;
+    const def = 3;
     countSel.replaceChildren(...Array.from({ length: max }, (_, i) => h('option', { value: i + 1, selected: i + 1 === def }, `${i + 1} 位電腦`)));
   };
   const tH = h('button', { type: 'button', class: 'tab active' }, '♠ 德州撲克');
   const tB = h('button', { type: 'button', class: 'tab' }, '♦ 大老二');
+  const tM = h('button', { type: 'button', class: 'tab' }, '🀄 麻將');
   const setType = (t) => {
     type = t;
     tH.classList.toggle('active', t === 'holdem');
     tB.classList.toggle('active', t === 'bigtwo');
+    tM.classList.toggle('active', t === 'mahjong');
     fillCounts();
   };
   tH.onclick = () => setType('holdem');
   tB.onclick = () => setType('bigtwo');
+  tM.onclick = () => setType('mahjong');
   const levels = [['easy', '簡單', '電腦常常亂跟、亂出'], ['normal', '普通', '會算機率，偶爾詐唬'], ['hard', '困難', '算得比較準，比較會留大牌']];
   const levelBtns = levels.map(([v, label, desc]) => {
     const b = h('button', {
@@ -306,7 +317,7 @@ function practiceDialog() {
   modal({
     title: '🤖 人機練習',
     body: h('div', { class: 'practice-dialog' },
-      h('div', { class: 'tabs' }, tH, tB),
+      h('div', { class: 'tabs' }, tH, tB, tM),
       h('label', { class: 'field' }, h('span', {}, '電腦人數'), countSel),
       h('div', { class: 'field' }, h('span', {}, '難度')),
       h('div', { class: 'plans' }, levelBtns),
@@ -336,6 +347,13 @@ function createRoomDialog() {
   const b2 = { stake: num(1000, 1), minBuyIn: num(39000, 1), maxBuyIn: num(500000, 1), maxSeats: num(4, 2), actionTime: num(30, 10) };
   const allowFlush = h('input', { type: 'checkbox', checked: true });
   const bombs = h('input', { type: 'checkbox' });
+  const mj = { base: num(300000, 1), perTai: num(100000, 1), minBuyIn: num(1500000, 1), maxBuyIn: num(30000000, 1), actionTime: num(20, 8) };
+  const mjBots = h('input', { type: 'checkbox', checked: true });
+  mj.base.addEventListener('input', () => {
+    const b = Number(mj.base.value) || 0;
+    mj.minBuyIn.value = b * 5;
+    mj.maxBuyIn.value = b * 100;
+  });
   hd.sb.addEventListener('input', () => {
     const sb = Number(hd.sb.value) || 0;
     hd.bb.value = sb * 2;
@@ -356,30 +374,40 @@ function createRoomDialog() {
     field('座位數', b2.maxSeats, '2 ~ 4'), field('思考時間（秒）', b2.actionTime),
     h('label', { class: 'check' }, allowFlush, ' 允許同花'),
     h('label', { class: 'check' }, bombs, ' 鐵支/同花順可以壓單張與對子'));
+  const mahjongForm = h('div', { class: 'form-grid', hidden: true },
+    field('底', mj.base, '胡牌的基本金額'), field('每台', mj.perTai, '每一台加多少'),
+    field('最低買入', mj.minBuyIn), field('最高買入', mj.maxBuyIn), field('思考時間（秒）', mj.actionTime),
+    h('label', { class: 'check' }, mjBots, ' 缺人時可以加入電腦補位'));
   const tH = h('button', { type: 'button', class: 'tab active' }, '♠ 德州撲克');
   const tB = h('button', { type: 'button', class: 'tab' }, '♦ 大老二');
+  const tM = h('button', { type: 'button', class: 'tab' }, '🀄 麻將');
   const setType = (t) => {
     type = t;
     tH.classList.toggle('active', t === 'holdem');
     tB.classList.toggle('active', t === 'bigtwo');
+    tM.classList.toggle('active', t === 'mahjong');
     holdemForm.hidden = t !== 'holdem';
     bigtwoForm.hidden = t !== 'bigtwo';
-    name.value = `${state.me.username} 的${t === 'holdem' ? '德州桌' : '大老二桌'}`;
+    mahjongForm.hidden = t !== 'mahjong';
+    name.value = `${state.me.username} 的${{ holdem: '德州桌', bigtwo: '大老二桌', mahjong: '麻將桌' }[t]}`;
   };
   tH.onclick = () => setType('holdem');
   tB.onclick = () => setType('bigtwo');
+  tM.onclick = () => setType('mahjong');
   const vals = (o) => Object.fromEntries(Object.entries(o).map(([k, el]) => [k, Number(el.value)]));
   modal({
     title: '建立房間',
     wide: true,
-    body: h('div', {}, h('div', { class: 'tabs' }, tH, tB), field('房間名稱', name), holdemForm, bigtwoForm),
+    body: h('div', {}, h('div', { class: 'tabs' }, tH, tB, tM), field('房間名稱', name), holdemForm, bigtwoForm, mahjongForm),
     actions: [
       { label: '取消' },
       {
         label: '建立並進入',
         kind: 'primary',
         onClick: async () => {
-          const settings = type === 'holdem' ? vals(hd) : { ...vals(b2), allowFlush: allowFlush.checked, bombs: bombs.checked };
+          const settings = type === 'holdem' ? vals(hd)
+            : type === 'bigtwo' ? { ...vals(b2), allowFlush: allowFlush.checked, bombs: bombs.checked }
+              : { ...vals(mj), bots: mjBots.checked };
           const r = await act('room:create', { type, name: name.value, settings });
           if (!r) return false;
           location.hash = `#/room/${r.roomId}`;
@@ -527,7 +555,10 @@ class BankView {
       stat('最大底池', fmt(s.holdemBiggestPot)),
       stat('大老二局數', fmt(s.bigtwoGames)), stat('大老二勝場', fmt(s.bigtwoWins)),
       stat('大老二勝率', winRate(s.bigtwoWins, s.bigtwoGames)),
-      stat('大老二輸贏', (s.bigtwoNet > 0 ? '+' : '') + fmt(s.bigtwoNet), s.bigtwoNet >= 0 ? 'good' : 'bad'));
+      stat('大老二輸贏', (s.bigtwoNet > 0 ? '+' : '') + fmt(s.bigtwoNet), s.bigtwoNet >= 0 ? 'good' : 'bad'),
+      stat('麻將局數', fmt(s.mahjongGames || 0)), stat('麻將胡牌', fmt(s.mahjongWins || 0)),
+      stat('麻將勝率', winRate(s.mahjongWins || 0, s.mahjongGames || 0)),
+      stat('麻將輸贏', ((s.mahjongNet || 0) > 0 ? '+' : '') + fmt(s.mahjongNet || 0), (s.mahjongNet || 0) >= 0 ? 'good' : 'bad'));
     this.txEl.replaceChildren(...me.txs.map((t) => h('div', { class: `tx tx-${t.type}` },
       h('span', { class: 'time' }, new Date(t.t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })),
       h('span', { class: 'tx-note' }, t.note),
@@ -739,9 +770,9 @@ class RankView {
     main.replaceChildren(h('div', { class: 'panel rank' },
       h('h2', {}, '🏆 富豪排行榜'),
       h('p', { class: 'muted small' }, '淨資產 = 現金 + 籌碼 + 桌上籌碼 − 貸款'),
-      h('p', { class: 'muted small' }, '德州勝率 = 贏得底池（含平分）的手數 ÷ 參與的手數；大老二勝率 = 第一個出完的局數 ÷ 局數'),
+      h('p', { class: 'muted small' }, '德州勝率 = 贏得底池（含平分）的手數 ÷ 參與的手數；大老二勝率 = 第一個出完的局數 ÷ 局數；麻將勝率 = 胡牌的局數 ÷ 局數'),
       h('div', { class: 'table-scroll' }, h('table', { class: 'rank-table' },
-        h('thead', {}, h('tr', {}, ['#', '玩家', '淨資產', '負債', '德州輸贏', '大老二輸贏', '德州勝率', '大老二勝率', '德州手數', '大老二局數'].map((x) => h('th', {}, x)))),
+        h('thead', {}, h('tr', {}, ['#', '玩家', '淨資產', '負債', '德州輸贏', '大老二輸贏', '麻將輸贏', '德州勝率', '大老二勝率', '麻將勝率', '德州手數', '大老二局數', '麻將局數'].map((x) => h('th', {}, x)))),
         this.body))));
     this.onLobby();
   }
@@ -761,10 +792,13 @@ class RankView {
       h('td', { class: r.debt ? 'bad' : 'muted' }, r.debt ? fmt(r.debt) : '-'),
       h('td', {}, sign(r.holdemNet)),
       h('td', {}, sign(r.bigtwoNet)),
+      h('td', {}, sign(r.mahjongNet || 0)),
       rate(r.holdemWins, r.hands),
       rate(r.bigtwoWins, r.games),
+      rate(r.mahjongWins, r.mahjongGames),
       h('td', {}, fmt(r.hands)),
-      h('td', {}, fmt(r.games)))));
+      h('td', {}, fmt(r.games)),
+      h('td', {}, fmt(r.mahjongGames || 0)))));
   }
 }
 
@@ -789,7 +823,7 @@ class RulesView {
         '到「銀行」最上面的「兌換碼」輸入兌換碼，就能領取現金；大小寫、有沒有打「-」都可以。',
         '兌換碼由管理員產生，可能有使用次數或期限；同一個兌換碼，每個帳號只能兌換一次。'),
       sec('🤖 人機練習',
-        '大廳的「人機練習」可以跟電腦對戰：德州撲克 1~8 位電腦、大老二 1~3 位電腦，難度分簡單 / 普通 / 困難。',
+        '大廳的「人機練習」可以跟電腦對戰：德州撲克 1~8 位電腦、大老二 1~3 位電腦、麻將 3 位電腦，難度分簡單 / 普通 / 困難。',
         '使用練習籌碼，免費而且可以無限補充；輸贏完全不影響現金、籌碼、排行榜、戰績與交易紀錄。',
         '練習房只有自己能進，大廳看不到；離開 2 分鐘後自動關閉，按「← 大廳」可以直接結束練習。'),
       sec('♠ 德州撲克（無限注）',
@@ -811,6 +845,14 @@ class RulesView {
         '跟牌必須出同樣張數且更大的牌，或選擇「過」。其他人都過時，最後出牌的人取得自由出牌權。',
         '房間可設定：是否允許同花；鐵支/同花順是否可以壓單張與對子。',
         '結算：先出完的人獲勝，其他人每剩一張賠「每張金額」；剩 10 張以上 ×2，一張都沒出 ×3。',
-        '超時：首家自動出最小單張，否則自動過；連續兩次超時進入託管。')));
+        '超時：首家自動出最小單張，否則自動過；連續兩次超時進入託管。'),
+      sec('🀄 麻將（台灣十六張）',
+        '4 人，每人 16 張，胡牌是 5 組（順子、刻子、槓）加 1 對，共 17 張。144 張牌含 8 張花，摸到花自動補牌。',
+        '流程：莊家先打 → 依序摸牌、打牌。別人打的牌可以「胡」（任何人）、「碰」「槓」（任何人）、「吃」（只有下家）。優先順序：胡 > 碰、槓 > 吃；兩家同時胡由最近的下家截胡。',
+        '槓：明槓、暗槓、加槓（碰過的牌再摸到第 4 張）。槓完從牌尾補一張；加槓的牌別人可以「搶槓」胡。',
+        '牌牆留最後 16 張不摸，摸到這裡就流局；流局或莊家胡牌都是莊家連莊，閒家胡牌就換下家做莊，莊家輪一圈換圈風（東→南→西→北）。',
+        '算錢：放槍的人付「底 + 台數 × 每台」；自摸三家都付。莊家胡牌或莊家付錢時多算「莊家 1 台」，連莊 n 次再加 2n 台（連 n 拉 n）。',
+        '台數：自摸 1、門清 1、門清自摸 3、全求人 2、平胡 2、碰碰胡 4、三暗刻 2、四暗刻 5、五暗刻 8、混一色 4、清一色 8、字一色 16、三元牌刻子各 1、小三元 4、大三元 8、圈風 1、門風 1、小四喜 8、大四喜 16、獨聽 1、正花 1（每張）、花槓 2、八仙過海 8、海底撈月 1、河底撈魚 1、槓上開花 1、搶槓 1、天胡 24、地胡 16。0 台也可以胡（只拿底）。',
+        '缺人時可以按空位的「＋ 電腦補位」，電腦的籌碼由賭場出；真人都離開後電腦也會離開。超時會自動出牌，連續兩次超時進入託管。')));
   }
 }
