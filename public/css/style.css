@@ -794,11 +794,17 @@ html:has(body.in-table), body.in-table { overscroll-behavior: none; }
   .pre { font-size: 14px; }
   .pre input[type=checkbox] { width: 20px; height: 20px; }
 
-  /* 對手還沒亮的牌：名牌左上角的小圖示（D 莊家鈕在右上角） */
+  /* 對手還沒亮的牌：名牌「外側」上角的小圖示（左半邊的座位在左上、右半邊在右上，避開公牌和上一個座位的標籤）
+     D 莊家鈕在右上角，有 D 的時候小圖示讓開一點；棄牌了就沒有牌，不顯示 */
   .mini-hole { position: absolute; top: -17px; left: 4px; display: flex; z-index: 3; pointer-events: none; }
+  .seat.right-side .mini-hole { left: auto; right: 4px; }
+  .seat.right-side .dealer-btn + .mini-hole { right: 14px; }
+  /* 上方的座位：名牌上面是狀態標籤、下面是下注籌碼，小圖示改放名牌外側 */
+  .seat.top .mini-hole { top: auto; bottom: -2px; left: auto; right: calc(100% - 5px); }
+  .seat.top.right-side .mini-hole { right: auto; left: calc(100% - 5px); }
   .mini-hole .card { --w: 15px; border-width: 1px; border-radius: 2px; box-shadow: 0 1px 3px #000a; }
   .mini-hole .card + .card { margin-left: -8px; transform: rotate(8deg); }
-  .seat.folded .mini-hole { opacity: .35; }
+  .seat.folded .mini-hole { display: none; }
 
   /* 大老二 */
   .mini-backs { display: none; } /* 名牌上已經有張數 */

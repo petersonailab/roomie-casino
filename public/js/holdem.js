@@ -3,6 +3,9 @@ import { h, fmt, cardEl, flipIn, sound, clock, confirmBox, toast, notifyTurn, bu
 import { state, act } from './net.js';
 import { chipsDialog, SidePanel, QuickChat, ChipFx, chipCount, showAllIn, timerPercent } from './common.js';
 
+// 手機版面（直式或橫式）：跟 CSS 的 @media 條件一樣
+const COMPACT = '(max-width: 700px), (max-height: 500px)';
+
 export class HoldemView {
   constructor(container, roomId) {
     this.container = container;
@@ -17,8 +20,11 @@ export class HoldemView {
     this.warned = false;
     this.mount();
     this.timer = setInterval(() => this.tick(), 100);
-    this.onResize = () => { if (this.t) this.renderSeats(this.t); };
+    this.onResize = () => { if (this.t) { this.renderSeats(this.t); this.placeBets(); } };
     window.addEventListener('resize', this.onResize);
+    // 桌子大小改變（按鈕列變高、展開加注選項…）：座位用百分比會自己跟著動，下注籌碼要重新找位置
+    this.feltObserver = new ResizeObserver(() => this.placeBets());
+    this.feltObserver.observe(this.felt);
     keepAwake(true); // 打牌時螢幕不要自動關掉
   }
 
@@ -69,6 +75,7 @@ export class HoldemView {
 
   destroy() {
     window.removeEventListener('resize', this.onResize);
+    this.feltObserver.disconnect();
     clearInterval(this.timer);
     this.side.destroy();
     this.quick.destroy();
@@ -131,9 +138,10 @@ export class HoldemView {
       });
     }
 
-    this.renderSeats(t);
     this.renderCenter(t);
+    this.renderSeats(t);
     this.renderActions(t);
+    this.placeBets(); // 按鈕列排好、桌子大小確定之後，再擺下注籌碼
     this.side.updateLog(t.log);
     this.animateChips(t, prev, oldBets);
     this.announceAllIns(t, prev);
@@ -234,7 +242,7 @@ export class HoldemView {
     this.felt.classList.toggle('portrait', portrait);
     const [rx, ry] = portrait ? [40, 44] : [44, 41];
     // 手機（直式或橫式）：對手還沒亮的牌縮成名牌角落的小圖示
-    const compact = matchMedia('(max-width: 700px), (max-height: 500px)').matches;
+    const compact = matchMedia(COMPACT).matches;
     const frag = [];
     t.seats.forEach((p, i) => {
       const rel = (i - anchor + n) % n;
@@ -262,7 +270,8 @@ export class HoldemView {
       const active = hd && hd.toAct === i;
       const won = winners.get(i);
       const cls = ['seat', isMe && 'me', active && 'active', p.folded && 'folded', p.allIn && 'allin',
-        (p.sittingOut || p.busted) && 'away', won && 'winner', rel === 0 && 'bottom', top && 'top'].filter(Boolean).join(' ');
+        (p.sittingOut || p.busted) && 'away', won && 'winner', rel === 0 && 'bottom', top && 'top',
+        pos.x > 50.5 && 'right-side'].filter(Boolean).join(' ');
       let status = p.lastAction || '';
       if (p.busted) status = '籌碼用完';
       else if (p.sittingOut) status = '暫離';
@@ -296,14 +305,106 @@ export class HoldemView {
       if (p.bet > 0) {
         // 新下的注：等飛過去的籌碼落地後才顯示金額
         const late = this.newBets && this.newBets.has(i) ? 'late' : '';
-        frag.push(h('div', { class: `bet-chip ${late} ${rel === 0 ? 'bottom-bet' : ''}`, style: { left: betPos.x + '%', top: betPos.y + '%' }, dataset: { seat: i } },
+        frag.push(h('div', { class: `bet-chip ${late} ${rel === 0 ? 'bottom-bet' : ''}`, style: { left: betPos.x + '%', top: betPos.y + '%' }, dataset: { seat: i, x: betPos.x, y: betPos.y } },
           h('span', { class: 'chip-icon' }), fmt(p.bet),
           p.isSB && hd && hd.stage === 'preflop' ? h('small', {}, ' SB') : null,
           p.isBB && hd && hd.stage === 'preflop' ? h('small', {}, ' BB') : null));
       }
     });
     this.seatsEl.replaceChildren(...frag);
+  }
+
+  // 擺下注籌碼：先放回預設位置（座位和桌子中央之間），自己的放在手牌右邊，再避開重疊
+  placeBets() {
+    const chips = [...this.seatsEl.querySelectorAll('.bet-chip')];
+    if (!chips.length) return;
+    for (const chip of chips) {
+      chip.style.left = `${chip.dataset.x}%`;
+      chip.style.top = `${chip.dataset.y}%`;
+    }
     this.placeBottomBet();
+    this.avoidBetOverlaps(chips);
+  }
+
+  // 下注籌碼如果壓到名牌、手牌、狀態、公牌或別人的籌碼（手機、平板、人多的時候很常見），
+  // 就在自己名牌四周找一個不重疊、又盡量朝向桌子中央的位置
+  avoidBetOverlaps(chips) {
+    const fr = this.felt.getBoundingClientRect();
+    const ox = fr.left + this.felt.clientLeft;
+    const oy = fr.top + this.felt.clientTop;
+    const W = this.felt.clientWidth;
+    const H = this.felt.clientHeight;
+    const rectOf = (r, pad) => ({ l: r.left - ox - pad, t: r.top - oy - pad, r: r.right - ox + pad, b: r.bottom - oy + pad });
+    const overlap = (a, b) => Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l)) * Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t));
+    // 桌子是兩頭圓的長條形：籌碼（圓角的長條）超出桌面多少（稍微壓到木框沒關係，超出越多扣越多）
+    const rad = Math.min(W, H) / 2;
+    const outside = (x, y) => {
+      const cx = W >= H ? Math.min(Math.max(x, rad), W - rad) : W / 2;
+      const cy = W >= H ? H / 2 : Math.min(Math.max(y, rad), H - rad);
+      return Math.max(0, Math.hypot(x - cx, y - cy) - rad - 6);
+    };
+    // 要避開的東西（手牌用整排的外框：翻牌動畫進行中也量得準）；
+    // 「第幾手 · 哪一條街」那行小字蓋到一點沒關係，算輕一點
+    const obstacles = [...this.felt.querySelectorAll('.seat-box, .seat-status, .seat-hand, .seat-cards, .mini-hole, .dealer-btn, .board, .pot, .stage')]
+      .filter((el) => el.offsetParent !== null && !(el.classList.contains('seat-cards') && !el.children.length))
+      .map((el) => ({ ...rectOf(el.getBoundingClientRect(), 3), wgt: el.classList.contains('stage') ? 0.1 : 1 }));
+    const cost = (x, y, w, hgt) => {
+      const rc = { l: x - w / 2, t: y - hgt / 2, r: x + w / 2, b: y + hgt / 2 };
+      let c = 0;
+      for (const o of obstacles) c += overlap(rc, o) * o.wgt;
+      c *= 1000;
+      const k = hgt * 0.3; // 圓角：角落往內縮一點再檢查
+      for (const [px, py] of [[rc.l + k, rc.t + k], [rc.r - k, rc.t + k], [rc.l + k, rc.b - k], [rc.r - k, rc.b - k]]) c += outside(px, py) ** 2 * 2000;
+      return { c, rc };
+    };
+    const px = (v, size) => (v.endsWith('%') ? (parseFloat(v) / 100) * size : parseFloat(v));
+    for (const chip of chips) {
+      const w = chip.offsetWidth;
+      const hgt = chip.offsetHeight;
+      const x0 = px(chip.style.left, W);
+      const y0 = px(chip.style.top, H);
+      let best = cost(x0, y0, w, hgt);
+      const seatEl = this.seatsEl.querySelector(`.seat[data-seat="${chip.dataset.seat}"]`);
+      const boxEl = seatEl && seatEl.querySelector('.seat-box');
+      if (best.c > 0 && boxEl) {
+        // 以「名牌 + 手牌」整塊為準，往外找位置（例如自己的籌碼可以放在手牌正上方）
+        const b = rectOf(boxEl.getBoundingClientRect(), 0);
+        const cardsEl = seatEl.querySelector('.seat-cards');
+        if (cardsEl && cardsEl.children.length) {
+          const c = rectOf(cardsEl.getBoundingClientRect(), 0);
+          b.l = Math.min(b.l, c.l); b.t = Math.min(b.t, c.t); b.r = Math.max(b.r, c.r); b.b = Math.max(b.b, c.b);
+        }
+        const cx = (b.l + b.r) / 2;
+        const cy = (b.t + b.b) / 2;
+        const reachX = (b.r - b.l) / 2 + w / 2 + 5;
+        const reachY = (b.b - b.t) / 2 + hgt / 2 + 5;
+        const toward = Math.atan2(H * 0.45 - cy, W / 2 - cx);
+        let bestScore = best.c + 180;
+        let pick = null;
+        for (let k = 0; k < 24; k++) {
+          const ang = (k / 24) * 2 * Math.PI;
+          const ux = Math.cos(ang);
+          const uy = Math.sin(ang);
+          // 剛好貼著名牌外面的距離
+          const reach = Math.min(Math.abs(ux) > 1e-6 ? reachX / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-6 ? reachY / Math.abs(uy) : Infinity);
+          for (const extra of [0, 10]) {
+            const x = cx + ux * (reach + extra);
+            const y = cy + uy * (reach + extra);
+            const r = cost(x, y, w, hgt);
+            let diff = Math.abs(ang - toward) % (2 * Math.PI);
+            if (diff > Math.PI) diff = 2 * Math.PI - diff;
+            const score = r.c + (diff * 180) / Math.PI + extra / 2;
+            if (score < bestScore) { bestScore = score; best = r; pick = [x, y]; }
+          }
+        }
+        if (pick) {
+          // 用百分比：桌子之後再縮放也會跟著走
+          chip.style.left = `${(pick[0] / W) * 100}%`;
+          chip.style.top = `${(pick[1] / H) * 100}%`;
+        }
+      }
+      obstacles.push({ l: best.rc.l - 3, t: best.rc.t - 3, r: best.rc.r + 3, b: best.rc.b + 3, wgt: 1 });
+    }
   }
 
   // 正下方座位的下注籌碼放在自己手牌的右邊（放大後的手牌會擋住原本的位置）
@@ -313,8 +414,10 @@ export class HoldemView {
     if (!chip || !cards || !cards.children.length) return;
     const f = this.felt.getBoundingClientRect();
     const c = cards.getBoundingClientRect();
-    chip.style.left = `${c.right - f.left - this.felt.clientLeft + 14 + chip.offsetWidth / 2}px`;
-    chip.style.top = `${c.top - f.top - this.felt.clientTop + c.height * 0.4}px`;
+    const x = c.right - f.left - this.felt.clientLeft + 14 + chip.offsetWidth / 2;
+    const y = c.top - f.top - this.felt.clientTop + c.height * 0.4;
+    chip.style.left = `${(x / this.felt.clientWidth) * 100}%`;
+    chip.style.top = `${(y / this.felt.clientHeight) * 100}%`;
   }
 
   renderCenter(t) {
