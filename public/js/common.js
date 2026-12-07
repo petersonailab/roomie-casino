@@ -1,5 +1,5 @@
 // 桌子共用元件：買入對話框、紀錄 / 聊天側欄、快發訊息、籌碼飛行動畫
-import { h, fmt, fmtTime, modal, toast, sound } from './util.js';
+import { h, fmt, fmtTime, modal, toast, sound, buzz } from './util.js';
 import { state, act, on } from './net.js';
 
 // 買入 / 補充籌碼對話框（籌碼不足時可直接從現金兌換）
@@ -78,13 +78,33 @@ export class SidePanel {
     this.tabLog = h('button', { class: 'tab active', onclick: () => this.show('log') }, '牌局紀錄');
     this.tabChat = h('button', { class: 'tab', onclick: () => this.show('chat') }, '聊天');
     this.el = h('aside', { class: 'side-panel' },
-      h('div', { class: 'tabs' }, this.tabLog, this.tabChat),
+      h('div', { class: 'tabs' }, this.tabLog, this.tabChat,
+        h('button', { class: 'icon-btn side-close', title: '關閉', onclick: () => this.setOpen(false) }, '✕')),
       h('div', { class: 'pane log-pane' }, this.logList),
       h('div', { class: 'pane chat-pane', hidden: true }, this.chatList,
         h('div', { class: 'chat-input' }, this.chatInput, h('button', { class: 'btn small primary', onclick: sendChat }, '送出'))));
+    // 手機：側欄變成抽屜，用桌子上方的 📜 按鈕打開
+    this.badge = h('span', { class: 'side-badge', hidden: true });
+    this.toggleBtn = h('button', { class: 'btn ghost small side-toggle', title: '牌局紀錄 / 聊天', onclick: () => this.setOpen(!this.open) }, '📜', this.badge);
+    this.backdrop = h('div', { class: 'side-backdrop', onclick: () => this.setOpen(false) });
+    this.open = false;
     this.lastLogId = 0;
     this.offChat = on('chat', (m) => { if (m.scope === 'room') this.addChat(m); });
     this.offQuick = on('quick', (m) => this.addChat({ ...m, text: `「${m.text}」` }, 'quick'));
+  }
+
+  setOpen(open) {
+    this.open = open;
+    document.body.classList.toggle('side-open', open);
+    if (open && !this.backdrop.isConnected) document.body.append(this.backdrop);
+    if (open && this.tab === 'chat') this.show('chat'); // 清除未讀
+    this.updateBadge();
+  }
+
+  updateBadge() {
+    const n = this.open && this.tab === 'chat' ? 0 : this.unread;
+    this.badge.hidden = !n;
+    this.badge.textContent = n > 9 ? '9+' : String(n);
   }
 
   show(tab) {
@@ -98,6 +118,7 @@ export class SidePanel {
       this.tabChat.textContent = '聊天';
       this.chatList.scrollTop = this.chatList.scrollHeight;
     }
+    this.updateBadge();
   }
 
   updateLog(log) {
@@ -114,15 +135,18 @@ export class SidePanel {
   addChat(m, kind = '') {
     this.chatList.append(h('div', { class: `chat-line ${kind}` }, h('span', { class: 'time' }, fmtTime(m.t)), h('b', {}, m.from + '：'), m.text));
     this.chatList.scrollTop = this.chatList.scrollHeight;
-    if (this.tab !== 'chat') {
+    if (this.tab !== 'chat' || !this.open) {
       this.unread++;
-      this.tabChat.textContent = `聊天 (${this.unread})`;
+      if (this.tab !== 'chat') this.tabChat.textContent = `聊天 (${this.unread})`;
     }
+    this.updateBadge();
   }
 
   destroy() {
     this.offChat();
     this.offQuick();
+    this.setOpen(false);
+    this.backdrop.remove();
   }
 }
 
@@ -228,6 +252,7 @@ export function showAllIn({ line, amount = 0, felt = null }) {
   document.body.append(el);
   allInEl = el;
   sound.allin();
+  buzz([60, 40, 200]);
   if (felt && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     felt.classList.remove('shake');
     void felt.offsetWidth; // 重新觸發動畫

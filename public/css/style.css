@@ -632,3 +632,197 @@ input[type=range].raise-range::-moz-range-thumb { width: 26px; height: 26px; bor
 @media (prefers-reduced-motion: reduce) {
   .allin-box, .allin-fire { animation: none; }
 }
+
+/* =====================================================================
+   手機優化（iPhone / Android）
+   ===================================================================== */
+
+/* --- 觸控基本設定 --- */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+button, a, .card, .seat-box, .quick-item, .plan, .tab, label.pre { touch-action: manipulation; -webkit-touch-callout: none; }
+.felt, .b2-hand, .action-bar, .b2-hand-area, .table-header { -webkit-user-select: none; user-select: none; }
+.b2-hand { touch-action: none; } /* 手指滑過選牌時不要捲動畫面 */
+@media (pointer: coarse) {
+  input, select, textarea { font-size: 16px !important; } /* iPhone 輸入框小於 16px 會自動放大畫面 */
+}
+/* 觸控螢幕沒有滑鼠，hover 效果會「卡住」，關掉 */
+@media (hover: none) {
+  .b2-hand .card.hand:not(.selected):hover { transform: none; }
+  .room-card:hover { transform: none; border-color: var(--line); }
+  .btn:hover { filter: none; }
+}
+/* 在牌桌上關掉下拉重新整理，避免打到一半不小心重新載入 */
+html:has(body.in-table), body.in-table { overscroll-behavior: none; }
+
+/* --- 瀏海、圓角、底部橫條的安全區域 --- */
+.topbar {
+  padding-top: max(8px, env(safe-area-inset-top));
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+.main { padding-left: max(18px, env(safe-area-inset-left)); padding-right: max(18px, env(safe-area-inset-right)); }
+.main.table-mode { padding: 0; }
+.table-header { padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
+.action-bar, .b2-hand-area {
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  padding-left: max(14px, env(safe-area-inset-left));
+  padding-right: max(14px, env(safe-area-inset-right));
+}
+.modal { max-height: 90vh; max-height: 90dvh; }
+
+/* 側欄抽屜按鈕：電腦版不需要 */
+.side-toggle, .side-close { display: none; }
+.side-toggle { position: relative; font-size: 17px; }
+.side-badge {
+  position: absolute; top: -6px; right: -6px; min-width: 18px; height: 18px; padding: 0 4px;
+  border-radius: 999px; background: var(--red); color: #fff; font-size: 11px; font-weight: 800;
+  display: flex; align-items: center; justify-content: center;
+}
+.raise-toggle { display: none; }
+.lobby > *, .bank > * { min-width: 0; }
+
+/* =====================================================================
+   手機牌桌（直式與橫式共用）
+   ===================================================================== */
+@media (max-width: 700px), (max-height: 500px) {
+  body.in-table .topbar { display: none; } /* 牌桌上不需要頂部列，留空間給桌子 */
+  body.in-table .main.table-mode { height: 100vh; height: 100dvh; min-height: 0; }
+  body.in-table .table-page { grid-template-columns: 1fr; grid-template-rows: 1fr; height: 100%; }
+  body.in-table .table-main { height: 100%; min-height: 0; }
+
+  .table-header { padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: 6px; gap: 8px; flex-wrap: nowrap; }
+  .table-header > .btn.ghost.small { padding: 6px 10px; flex: none; }
+  .table-title { font-size: 13px; min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .table-title .muted, .practice-badge { display: none; }
+  .table-header .quick-wrap { margin-left: 0; flex: none; }
+  .quick-btn { padding: 6px 12px; font-size: 14px; }
+  .side-toggle { display: inline-flex; flex: none; padding: 5px 10px; }
+
+  /* 紀錄 / 聊天：從右邊滑出來的抽屜 */
+  body.in-table .side-panel {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 700; height: auto;
+    width: min(86vw, 360px); border-left: 1px solid var(--line); border-top: 0;
+    padding-top: max(10px, env(safe-area-inset-top));
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+    padding-right: max(10px, env(safe-area-inset-right));
+    transform: translateX(105%); transition: transform .25s ease; box-shadow: -12px 0 30px #000a;
+  }
+  body.side-open .side-panel { transform: none; }
+  .side-close { display: inline-flex; flex: none; }
+  .side-backdrop { display: none; }
+  body.side-open .side-backdrop { display: block; position: fixed; inset: 0; z-index: 690; background: #0009; }
+
+  /* 加注選項收起來，按「加注 ▾」才展開 */
+  .raise-toggle { display: inline-flex; justify-content: center; }
+  .decision .raise-box { display: none; }
+  .decision.raise-open .raise-box { display: flex; }
+  .decision.raise-open .raise-toggle { filter: brightness(.85); }
+  .decision-btns { flex-wrap: nowrap; gap: 6px; }
+  .decision-btns .btn { padding: 12px 4px; font-size: 16px; min-width: 0; }
+  .countdown { font-size: 16px; min-width: 30px; }
+
+  .action-bar { gap: 6px 8px; padding-top: 8px; min-height: 0; }
+  .action-bar .my-info { font-size: 12px; }
+  .action-bar .my-info b { font-size: 14px; }
+  .util-btns .btn.small { padding: 6px 9px; font-size: 12px; }
+  .pre { font-size: 14px; }
+  .pre input[type=checkbox] { width: 20px; height: 20px; }
+
+  /* 對手還沒亮的牌：名牌左上角的小圖示（D 莊家鈕在右上角） */
+  .mini-hole { position: absolute; top: -17px; left: 4px; display: flex; z-index: 3; pointer-events: none; }
+  .mini-hole .card { --w: 15px; border-width: 1px; border-radius: 2px; box-shadow: 0 1px 3px #000a; }
+  .mini-hole .card + .card { margin-left: -8px; transform: rotate(8deg); }
+  .seat.folded .mini-hole { opacity: .35; }
+
+  /* 大老二 */
+  .mini-backs { display: none; } /* 名牌上已經有張數 */
+  .b2-seat .seat-box { padding: 3px 7px; gap: 5px; min-width: 0; }
+  .b2-seat .seat-name { font-size: 12px; max-width: 64px; }
+  .b2-seat .seat-stack { font-size: 11px; }
+  .card-count { white-space: nowrap; font-size: 11px; padding: 2px 6px; }
+  .b2-controls { flex-wrap: nowrap; gap: 5px; width: 100%; }
+  .b2-controls .btn { flex: 1; padding: 11px 2px; font-size: 14px; min-width: 0; }
+  .b2-controls .countdown { flex: none; }
+  .b2-bottom { gap: 6px; }
+  .b2-bottom .my-info { flex: 1 1 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .b2-ready { gap: 10px; }
+  .b2-ready .btn.big { padding: 12px 26px; }
+}
+
+/* --- 直式手機：桌子用直的橢圓，公牌放在偏上，兩側座位不會壓到公牌 --- */
+@media (max-width: 700px) {
+  .felt.portrait .center { top: 43%; width: 86%; gap: 4px; }
+  /* 自己的狀態（下注、過牌…）放在名牌右邊，不要壓到下面的按鈕 */
+  .felt.portrait .seat.bottom .seat-status { position: absolute; left: calc(50% + 50px); bottom: 6px; margin: 0; }
+  /* 大老二不需要橢圓桌，直接用整塊空間，三位對手的名牌才排得下 */
+  .felt-wrap .felt.bigtwo-felt { width: 100%; height: 100%; border-radius: 36px; }
+  .felt.portrait .card.lg { --w: clamp(34px, min(14.6cqw, 10.4cqh), 62px); }
+  .felt.portrait .card.md { --w: clamp(46px, min(17cqw, 12cqh), 78px); } /* 自己的底牌大一點 */
+  .felt.portrait .card.sm { --w: clamp(26px, min(8.6cqw, 6.2cqh), 40px); }
+  .felt.portrait .pot { white-space: nowrap; font-size: 13px; padding: 3px 10px 3px 4px; }
+  .felt.portrait .pot small { display: none; }
+  .felt.portrait .stage { font-size: 11px; }
+  .felt.portrait .results { font-size: 11px; padding: 6px 8px; }
+  .seat { width: 84px; }
+  .seat .seat-name { max-width: 70px; }
+  .b2-hand { --cw: clamp(46px, 15.5cqw, 64px); padding-top: 16px; }
+  .b2-hand .card.hand.selected { transform: translateY(-14px); }
+}
+
+/* --- 橫式手機：左邊桌子、右邊按鈕 --- */
+@media (max-height: 500px) and (orientation: landscape) {
+  body.in-table .table-main {
+    display: grid; grid-template-columns: minmax(0, 1fr) clamp(210px, 32vw, 300px);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "head head" "felt side" "hand side";
+  }
+  .table-header { grid-area: head; padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: 4px; }
+  .felt-wrap { grid-area: felt; padding: 4px 8px; }
+  .felt { border-width: 7px; }
+  .action-bar {
+    grid-area: side; flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: center;
+    border-top: 0; border-left: 1px solid var(--line); overflow-y: auto; gap: 8px;
+    padding: 8px max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) 10px;
+  }
+  .action-bar .decision, .action-bar .pre-actions, .action-bar .action-hint { flex: none; order: 0; min-width: 0; width: 100%; }
+  .decision-btns { flex-wrap: wrap; }
+  .decision-btns .btn { flex: 1 1 40%; padding: 10px 4px; font-size: 15px; }
+  .decision-btns .countdown { flex: 1 1 100%; text-align: left; }
+  .raise-row { flex-wrap: wrap; }
+  .raise-row input[type=range] { flex: 1 1 100%; }
+  .raise-input { flex: 1; width: auto; }
+  .raise-row .btn.primary { flex: 1 1 100%; }
+  .presets .btn.preset { flex: 1 1 28%; padding: 7px 2px; font-size: 13px; }
+  .pre-actions { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .util-btns { margin-left: 0; justify-content: center; }
+  .card.lg { --w: clamp(32px, min(8.6cqw, 17cqh), 64px); }
+  .card.md { --w: clamp(32px, min(6.6cqw, 13cqh), 52px); }
+  .felt:not(.portrait) .center { top: 44%; }
+  .felt:not(.portrait) .stage { display: none; } /* 第幾手、哪一條街：紀錄裡有，橫式空間不夠就不顯示 */
+  .pot small { display: none; }
+  .pot { white-space: nowrap; }
+  .card.sm { --w: clamp(24px, min(5cqw, 10cqh), 40px); }
+  .seat { width: 96px; }
+  .seat .avatar, .b2-seat .avatar { display: none; }
+  .seat-box { min-width: 0; padding: 2px 8px; }
+  .seat-name, .seat-stack { font-size: 11px; }
+  .bet-chip { font-size: 11px; padding: 2px 7px 2px 3px; gap: 4px; }
+  .bet-chip .chip-icon { --chip: 16px; }
+  .pot { font-size: 13px; padding: 3px 10px 3px 4px; }
+  .pot .chip-icon { --chip: 18px; }
+  .center { gap: 3px; }
+  .stage { font-size: 10px; }
+  /* 大老二：手牌在桌子下方，按鈕在右邊 */
+  body.in-table .b2-hand-area { display: contents; }
+  .b2-hand { grid-area: hand; --cw: clamp(40px, 6.2vw, 58px); padding: 14px 8px max(6px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: #0d1326; container-type: inline-size; }
+  .b2-bottom {
+    grid-area: side; flex-direction: column; flex-wrap: nowrap; align-items: stretch; justify-content: center; gap: 8px;
+    border-left: 1px solid var(--line); background: #0d1326; overflow-y: auto;
+    padding: 8px max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) 10px;
+  }
+  .b2-controls { flex-wrap: wrap; }
+  .b2-controls .btn { flex: 1 1 40%; padding: 9px 4px; }
+  .b2-controls .countdown { flex: 1 1 100%; text-align: left; }
+  .b2-ready { flex-direction: column; flex: none; }
+  .b2-hand-area > .action-hint { grid-area: side; padding: 10px; }
+}

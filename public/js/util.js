@@ -184,7 +184,53 @@ export const sound = {
   },
   pop() { this.tone(880, 0.07, 'sine', 0.1); this.tone(1320, 0.09, 'sine', 0.08, 0.06); },
   error() { this.tone(160, 0.2, 'square', 0.05); },
+  // iPhone / Android 要在使用者第一次點擊時「解鎖」聲音，之後系統才讓網頁自己發聲
+  unlock() {
+    try {
+      ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === 'suspended') ctx.resume();
+      const b = ctx.createBuffer(1, 1, 22050);
+      const s = ctx.createBufferSource();
+      s.buffer = b;
+      s.connect(ctx.destination);
+      s.start(0);
+    } catch { /* 不支援就算了 */ }
+  },
 };
+
+// ---------- 手機專用：震動、螢幕不休眠 ----------
+// 震動（Android 支援；iPhone 的 Safari 不支援，會自動略過）
+export function buzz(pattern) {
+  try { if (navigator.vibrate) navigator.vibrate(pattern); } catch { /* 略過 */ }
+}
+
+// 坐在桌上時讓螢幕保持亮著（iOS 16.4+、Android Chrome 支援）
+let wakeLock = null;
+let wantAwake = false;
+export async function keepAwake(on) {
+  wantAwake = on;
+  try {
+    if (on && !wakeLock && 'wakeLock' in navigator && document.visibilityState === 'visible') {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch { /* 省電模式等情況會被拒絕，沒關係 */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (wantAwake && document.visibilityState === 'visible') keepAwake(true); // 切回來時重新要求
+});
+
+// 第一次觸控/點擊時解鎖聲音
+const unlockOnce = () => {
+  sound.unlock();
+  window.removeEventListener('pointerdown', unlockOnce, true);
+  window.removeEventListener('keydown', unlockOnce, true);
+};
+window.addEventListener('pointerdown', unlockOnce, true);
+window.addEventListener('keydown', unlockOnce, true);
 
 // ---------- 伺服器時間同步 ----------
 export const clock = {

@@ -1,5 +1,5 @@
 // 德州撲克桌面
-import { h, fmt, cardEl, flipIn, sound, clock, confirmBox, toast, notifyTurn } from './util.js';
+import { h, fmt, cardEl, flipIn, sound, clock, confirmBox, toast, notifyTurn, buzz, keepAwake } from './util.js';
 import { state, act } from './net.js';
 import { chipsDialog, SidePanel, QuickChat, ChipFx, chipCount, showAllIn, timerPercent } from './common.js';
 
@@ -19,6 +19,7 @@ export class HoldemView {
     this.timer = setInterval(() => this.tick(), 100);
     this.onResize = () => { if (this.t) this.renderSeats(this.t); };
     window.addEventListener('resize', this.onResize);
+    keepAwake(true); // 打牌時螢幕不要自動關掉
   }
 
   mount() {
@@ -40,7 +41,8 @@ export class HoldemView {
         h('div', { class: 'table-header' },
           h('button', { class: 'btn ghost small', onclick: () => this.leave() }, '← 大廳'),
           this.title,
-          this.quick.el),
+          this.quick.el,
+          this.side.toggleBtn),
         h('div', { class: 'felt-wrap' }, this.felt),
         this.actionBar),
       this.side.el);
@@ -70,6 +72,7 @@ export class HoldemView {
     clearInterval(this.timer);
     this.side.destroy();
     this.quick.destroy();
+    keepAwake(false);
   }
 
   // ---------------- 更新 ----------------
@@ -108,6 +111,7 @@ export class HoldemView {
     const myTurn = !!(t.me && t.me.myTurn);
     if (myTurn && this.prevToAct !== hd.toAct) {
       sound.turn();
+      buzz([90, 60, 90]); // Android 手機震一下提醒
       notifyTurn();
       this.warned = false;
     }
@@ -229,14 +233,24 @@ export class HoldemView {
     const portrait = this.felt.clientHeight > this.felt.clientWidth;
     this.felt.classList.toggle('portrait', portrait);
     const [rx, ry] = portrait ? [40, 44] : [44, 41];
+    // 手機（直式或橫式）：對手還沒亮的牌縮成名牌角落的小圖示
+    const compact = matchMedia('(max-width: 700px), (max-height: 500px)').matches;
     const frag = [];
     t.seats.forEach((p, i) => {
       const rel = (i - anchor + n) % n;
       const pos = this.seatPos(rel, n, rx, ry);
       // 正上方的座位：牌放在名牌下方（朝桌子中央），下注籌碼要再往中央一點
       const top = pos.y < 25;
-      const [bx, by] = portrait ? [25, 29] : [33, top ? 19 : 24];
-      const betPos = this.seatPos(rel, n, bx, by);
+      let betPos;
+      if (portrait) {
+        // 直式手機：公牌在 35%~51% 的高度，兩側座位避開這一段，下注籌碼放在座位與桌子中心之間
+        if (pos.y > 30 && pos.y < 56) pos.y = pos.y < 43 ? 29 : 57;
+        betPos = { x: pos.x + (50 - pos.x) * 0.4, y: pos.y + (43 - pos.y) * 0.4 };
+      } else {
+        // 上方座位：電腦版牌在名牌下方，籌碼要再往中央；手機牌是小圖示，籌碼貼近名牌，不要壓到公牌
+        const [bx, by] = [33, top ? (compact ? 30 : 19) : 24];
+        betPos = this.seatPos(rel, n, bx, by);
+      }
       const style = { left: pos.x + '%', top: pos.y + '%' };
       if (!p) {
         frag.push(h('div', { class: 'seat empty', style },
@@ -256,7 +270,9 @@ export class HoldemView {
       if (won) status = `+${fmt(won)}`;
       const online = p.online !== false;
       const size = isMe ? 'md' : 'sm';
-      const cards = h('div', { class: 'seat-cards' },
+      // 全是牌背（對手還沒亮牌）：手機上縮成名牌角落的小圖示，不佔位置
+      const miniHole = compact && !isMe && p.cards.length > 0 && p.cards.every((c) => !c);
+      const cards = miniHole ? null : h('div', { class: 'seat-cards' },
         p.cards.map((c, k) => {
           if (!c) return cardEl(null, `${size} ${newHand ? 'deal' : ''}`); // 對手的牌背：發牌滑入
           const el = cardEl(c, size);
@@ -273,6 +289,7 @@ export class HoldemView {
             h('div', { class: 'seat-name' }, p.name, online ? null : h('span', { class: 'offline' }, ' 斷線')),
             h('div', { class: 'seat-stack' }, fmt(p.stack))),
           p.isButton ? h('div', { class: 'dealer-btn' }, 'D') : null,
+          miniHole ? h('div', { class: 'mini-hole' }, p.cards.map(() => h('div', { class: 'card back' }))) : null,
           h('div', { class: 'timer-bar' }, h('i'))),
         status ? h('div', { class: `seat-status ${won ? 'won' : ''}` }, status) : null,
         p.revealed && p.handDesc && hd && hd.stage === 'showdown' ? h('div', { class: 'seat-hand' }, p.handDesc) : null));
@@ -286,7 +303,7 @@ export class HoldemView {
       }
     });
     this.seatsEl.replaceChildren(...frag);
-    if (!portrait) this.placeBottomBet();
+    this.placeBottomBet();
   }
 
   // 正下方座位的下注籌碼放在自己手牌的右邊（放大後的手牌會擋住原本的位置）
@@ -456,7 +473,17 @@ export class HoldemView {
     } else if (me.toCall < me.stack && !me.canCheck) {
       raiseBox = h('div', { class: 'muted small' }, '（不足額加注，不能再加注）');
     }
-    return h('div', { class: 'decision' }, h('div', { class: 'decision-btns' }, countdown, ...btns), raiseBox);
+    const decision = h('div', { class: 'decision' });
+    // 手機：加注的選項先收起來，按「加注」才展開（電腦版一直展開，這顆按鈕會隱藏）
+    if (me.canRaise) {
+      btns.push(h('button', {
+        class: 'btn primary raise-toggle',
+        onclick: () => decision.classList.toggle('raise-open'),
+      }, hd.currentBet === 0 ? '下注 ▾' : '加注 ▾'));
+    }
+    decision.append(h('div', { class: 'decision-btns' }, countdown, ...btns));
+    if (raiseBox) decision.append(raiseBox);
+    return decision;
   }
 
   // ---------------- 對話框 ----------------

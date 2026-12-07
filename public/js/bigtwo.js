@@ -1,5 +1,5 @@
 // 大老二桌面
-import { h, fmt, cardEl, flipIn, cardText, sound, clock, confirmBox, toast, notifyTurn } from './util.js';
+import { h, fmt, cardEl, flipIn, cardText, sound, clock, confirmBox, toast, notifyTurn, buzz, keepAwake } from './util.js';
 import { state, act } from './net.js';
 import { chipsDialog, SidePanel, QuickChat, ChipFx, chipCount, timerPercent } from './common.js';
 
@@ -24,6 +24,7 @@ export class BigTwoView {
     this.timer = setInterval(() => this.tick(), 100);
     this.onResize = () => { if (this.t) this.renderSeats(this.t); };
     window.addEventListener('resize', this.onResize);
+    keepAwake(true); // 打牌時螢幕不要自動關掉
   }
 
   mount() {
@@ -41,7 +42,8 @@ export class BigTwoView {
         h('div', { class: 'table-header' },
           h('button', { class: 'btn ghost small', onclick: () => this.leave() }, '← 大廳'),
           this.title,
-          this.quick.el),
+          this.quick.el,
+          this.side.toggleBtn),
         h('div', { class: 'felt-wrap' }, this.felt),
         this.handArea),
       this.side.el);
@@ -73,6 +75,7 @@ export class BigTwoView {
     clearTimeout(this.autoReadyTimer);
     this.side.destroy();
     this.quick.destroy();
+    keepAwake(false);
   }
 
   get opts() {
@@ -104,7 +107,7 @@ export class BigTwoView {
       if (!last.pass) last.cards.forEach((c, k) => sound.flip(k * 0.09));
     }
     if (t.me && t.me.myTurn && (this.prevTurn !== g.turn || this.prevTrickLen !== g.trick.length)) {
-      if (this.prevTurn !== g.turn) { sound.turn(); notifyTurn(); }
+      if (this.prevTurn !== g.turn) { sound.turn(); buzz([90, 60, 90]); notifyTurn(); }
     }
     if (t.results && t.results !== this.prevResults && this.prevResults !== undefined && t.results.gameId !== this.prevResultId) {
       this.prevResultId = t.results.gameId;
@@ -274,23 +277,18 @@ export class BigTwoView {
           if (this.autoReady) this.scheduleAutoReady();
         },
       }), '每局結束自動準備');
-      this.handArea.replaceChildren(
+      this.handArea.replaceChildren(h('div', { class: 'b2-bottom' },
         h('div', { class: 'my-info' }, '桌上籌碼 ', h('b', { class: 'gold' }, fmt(me.stack)),
           me.stack < t.minToPlay ? h('div', { class: 'bad small' }, `至少 ${fmt(t.minToPlay)} 才能開局`) : null),
         h('div', { class: 'b2-ready' }, readyBtn, autoChk),
-        utils);
+        utils));
       return;
     }
 
-    // 手牌
+    // 手牌（點一下選/取消；手機上可以用手指滑過多張牌一次選起來）
     const cards = this.sortedHand(me.hand).map((c, k) => {
       const el = cardEl(c, `hand ${this.selected.has(c) ? 'selected' : ''} ${g.mustInclude === c && me.myTurn ? 'must' : ''}`);
       flipIn(el, `d${g.id}:${c}`, 150 + k * 45); // 發牌時由左到右依序翻開
-      el.addEventListener('click', () => {
-        if (this.selected.has(c)) this.selected.delete(c);
-        else this.selected.add(c);
-        this.renderHand(this.t);
-      });
       return el;
     });
 
@@ -326,9 +324,48 @@ export class BigTwoView {
 
     const handEl = h('div', { class: `b2-hand ${me.myTurn ? 'my-turn' : ''}` }, cards);
     handEl.style.setProperty('--n', cards.length);
+    this.bindHandGestures(handEl);
     this.handArea.replaceChildren(
       handEl,
       h('div', { class: 'b2-bottom' }, h('div', { class: 'my-info' }, '桌上籌碼 ', h('b', { class: 'gold' }, fmt(me.stack)), selInfo), controls, utils));
+  }
+
+  // 選牌手勢：按下的那張決定「選」或「取消」，手指滑過的其他牌都跟著套用
+  bindHandGestures(handEl) {
+    const cardAt = (x, y) => {
+      const el = document.elementFromPoint(x, y);
+      const card = el && el.closest ? el.closest('.card') : null;
+      return card && card.parentElement === handEl ? card : null;
+    };
+    const apply = (cardDiv, on) => {
+      const code = cardDiv.dataset.card;
+      if (on) this.selected.add(code);
+      else this.selected.delete(code);
+      cardDiv.classList.toggle('selected', on);
+    };
+    handEl.addEventListener('pointerdown', (e) => {
+      const card = e.target.closest && e.target.closest('.card');
+      if (!card || card.parentElement !== handEl) return;
+      e.preventDefault();
+      const on = !this.selected.has(card.dataset.card);
+      this.drag = { on, touched: new Set([card.dataset.card]) };
+      apply(card, on);
+      try { handEl.setPointerCapture(e.pointerId); } catch { /* 略過 */ }
+    });
+    handEl.addEventListener('pointermove', (e) => {
+      if (!this.drag) return;
+      const card = cardAt(e.clientX, e.clientY);
+      if (!card || this.drag.touched.has(card.dataset.card)) return;
+      this.drag.touched.add(card.dataset.card);
+      apply(card, this.drag.on);
+    });
+    const end = () => {
+      if (!this.drag) return;
+      this.drag = null;
+      this.renderHand(this.t); // 更新牌型判斷與按鈕
+    };
+    handEl.addEventListener('pointerup', end);
+    handEl.addEventListener('pointercancel', end);
   }
 
   async play() {
