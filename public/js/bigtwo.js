@@ -5,6 +5,9 @@ import { chipsDialog, deleteRoomButton, SidePanel, QuickChat, ChipFx, chipCount,
 
 const R = window.BigTwoRules;
 const POSITIONS = { 2: ['bottom', 'top'], 3: ['bottom', 'right', 'left'], 4: ['bottom', 'right', 'top', 'left'] };
+const FINALE_MS = 2200; // 一局結束後，最後一手牌留在桌上多久才顯示結算
+// 手機（直式或橫式）：左右兩家出的牌放在名牌下方，跟 CSS 的同一組 media query
+const COMPACT_MQ = window.matchMedia('(max-width: 700px), (max-height: 500px)');
 
 export class BigTwoView {
   constructor(container, roomId) {
@@ -22,8 +25,9 @@ export class BigTwoView {
     this.prevResults = null;
     this.mount();
     this.timer = setInterval(() => this.tick(), 100);
-    this.onResize = () => { if (this.t) this.renderSeats(this.t); };
-    window.addEventListener('resize', this.onResize);
+    // 桌子大小一變（轉向、視窗縮放、下方手牌區變高變矮），就重新決定直式/橫式和出牌區的大小
+    this.ro = new ResizeObserver(() => this.layoutFelt());
+    this.ro.observe(this.felt);
     keepAwake(true); // 打牌時螢幕不要自動關掉
   }
 
@@ -72,9 +76,10 @@ export class BigTwoView {
   }
 
   destroy() {
-    window.removeEventListener('resize', this.onResize);
+    this.ro.disconnect();
     clearInterval(this.timer);
     clearTimeout(this.autoReadyTimer);
+    clearTimeout(this.finaleTimer);
     this.side.destroy();
     this.quick.destroy();
     keepAwake(false);
@@ -130,23 +135,17 @@ export class BigTwoView {
       for (const c of [...this.selected]) if (!hand.has(c)) this.selected.delete(c);
     } else this.selected.clear();
 
-    // 剛看完一局結束：輸家的籌碼飛向贏家
+    // 剛看完一局結束：最後一手牌先在桌上留一下，接著才換成結算、輸家的籌碼飛向贏家
     const justEnded = !g && t.results && this.prevGameId === t.results.gameId;
+    if (g) this.endFinale();
+    else if (justEnded) this.startFinale(t);
 
     this.renderSeats(t);
     this.renderCenter(t);
     this.renderHand(t);
     this.side.updateLog(t.log);
 
-    if (justEnded) {
-      const box = (i) => this.fx.pointOf(this.seatsEl.querySelector(`.b2-seat[data-seat="${i}"] .seat-box`));
-      const r = t.results;
-      r.losers.forEach((l, k) => {
-        if (l.pay > 0) this.fx.fly(box(l.seat), box(r.winner.seat), { count: chipCount(l.pay, t.settings.stake * 3), delay: 300 + k * 200, duration: 700 });
-      });
-      [0.3, 0.45, 0.6].forEach((d) => sound.chip(d));
-    }
-
+    this.prevGame = g;
     this.prevGameId = g ? g.id : null;
     this.prevTurn = g ? g.turn : null;
     this.prevTrickLen = g ? g.trick.length : 0;
@@ -159,15 +158,62 @@ export class BigTwoView {
     this.autoReadyTimer = setTimeout(() => {
       const t = this.t;
       if (this.autoReady && t && t.me && !t.game && !t.me.ready && t.me.canReady) act('bigtwo:ready', { value: true });
-    }, 3000);
+    }, FINALE_MS + 3000); // 先看完最後一手和結算
+  }
+
+  // 一局結束：贏家最後出的那手牌跟這一輪其他人的牌一起留在桌上 FINALE_MS，再換成結算畫面
+  startFinale(t) {
+    const r = t.results;
+    const prev = this.prevGame;
+    const lp = r.lastPlay;
+    this.endFinale();
+    if (!prev || prev.id !== r.gameId || !lp || !lp.cards) {
+      this.flyResultChips(t, 300);
+      return;
+    }
+    const last = { seat: lp.seat, cards: lp.cards, name: lp.combo ? lp.combo.name : '', combo: lp.combo };
+    this.finale = {
+      gameId: r.gameId,
+      game: { ...prev, finale: true, turn: -1, mustInclude: null, prevPlay: null, lastPlay: last, trick: [...prev.trick, last] },
+    };
+    lp.cards.forEach((c, k) => sound.flip(k * 0.09));
+    this.finaleTimer = setTimeout(() => {
+      this.finale = null;
+      const now = this.t;
+      if (!now || now.game || !now.results || now.results.gameId !== r.gameId) return;
+      this.renderSeats(now);
+      this.renderCenter(now);
+      this.flyResultChips(now, 150);
+    }, FINALE_MS);
+  }
+
+  endFinale() {
+    clearTimeout(this.finaleTimer);
+    this.finale = null;
+  }
+
+  // 結算：輸家的籌碼飛向贏家
+  flyResultChips(t, delay) {
+    const box = (i) => this.fx.pointOf(this.seatsEl.querySelector(`.b2-seat[data-seat="${i}"] .seat-box`));
+    const r = t.results;
+    r.losers.forEach((l, k) => {
+      if (l.pay > 0) this.fx.fly(box(l.seat), box(r.winner.seat), { count: chipCount(l.pay, t.settings.stake * 3), delay: delay + k * 200, duration: 700 });
+    });
+    [0, 0.15, 0.3].forEach((d) => sound.chip(delay / 1000 + d));
+  }
+
+  // 畫面上的牌局：一局剛結束時，最後一手牌在桌上多留一下（finale），之後才換成結算
+  viewGame(t) {
+    if (t.game) return t.game;
+    const f = this.finale;
+    return f && t.results && f.gameId === t.results.gameId ? f.game : null;
   }
 
   renderSeats(t) {
     const n = t.seats.length;
     const anchor = t.me ? t.me.seat : 0;
-    const g = t.game;
+    const g = this.viewGame(t);
     const positions = POSITIONS[n] || POSITIONS[4];
-    this.felt.classList.toggle('portrait', this.felt.clientHeight > this.felt.clientWidth);
     const out = [];
     t.seats.forEach((p, i) => {
       const rel = (i - anchor + n) % n;
@@ -180,19 +226,15 @@ export class BigTwoView {
       }
       const isTurn = g && g.turn === i;
       const isMe = t.me && t.me.seat === i;
+      // 牌局中出的牌、「過」都放在每個人面前（zone），標籤只在牌局外顯示準備狀態和輸贏
       let status = '';
-      if (g && p.inGame) status = p.lastAction || '';
-      else if (!g) status = p.ready ? '✔ 已準備' : '未準備';
+      if (!g) status = p.ready ? '✔ 已準備' : '未準備';
       if (!g && !p.inGame && t.results) {
         if (t.results.winner.seat === i) status = `🏆 +${fmt(t.results.winner.gain)}`;
         const l = t.results.losers.find((x) => x.seat === i);
         if (l) status = `-${fmt(l.pay)}` + (p.ready ? ' ✔' : '');
       }
-      const backs = [];
-      if (!isMe && p.inGame) {
-        for (let k = 0; k < Math.min(p.cardCount, 13); k++) backs.push(h('div', { class: 'card back xs' }));
-      }
-      out.push(h('div', { class: `b2-seat pos-${pos} ${isTurn ? 'active' : ''} ${isMe ? 'me' : ''} ${p.ready && !g ? 'ready' : ''}`, dataset: { seat: i } },
+      out.push(h('div', { class: `b2-seat pos-${pos} ${isTurn ? 'active' : ''} ${isMe ? 'me' : ''} ${p.ready && !g ? 'ready' : ''}`, dataset: { seat: i, pos } },
         h('div', { class: 'seat-box' },
           h('div', { class: `avatar ${p.bot ? 'bot' : ''}` }, p.bot ? '🤖' : p.name.slice(0, 1).toUpperCase()),
           h('div', { class: 'seat-info' },
@@ -200,32 +242,127 @@ export class BigTwoView {
             h('div', { class: 'seat-stack' }, fmt(p.stack))),
           p.inGame ? h('div', { class: `card-count ${p.cardCount <= 3 ? 'low' : ''}` }, `${p.cardCount} 張`) : null,
           h('div', { class: 'timer-bar' }, h('i'))),
-        backs.length ? h('div', { class: 'mini-backs' }, backs) : null,
         h('div', { class: 'seat-tags' },
-          status ? h('span', { class: `seat-status ${status === '過' ? 'pass' : ''}` }, status) : null,
+          status ? h('span', { class: 'seat-status' }, status) : null,
           p.auto ? h('span', { class: 'seat-status auto' }, '託管') : null,
-          p.leaving ? h('span', { class: 'seat-status' }, '離座中') : null)));
+          p.leaving ? h('span', { class: 'seat-status' }, '離座中') : null),
+        this.zoneFor(g, i, pos, isMe)));
     });
     this.seatsEl.replaceChildren(...out);
+    this.layoutFelt();
+  }
+
+  layoutFelt() {
+    if (!this.t) return;
+    this.felt.classList.toggle('portrait', this.felt.clientHeight > this.felt.clientWidth);
+    this.fitZones();
+  }
+
+  // 出牌區的牌要多大、放哪裡：照現在的桌面大小和名牌位置，假設每個人都出 5 張（最寬最高的情況），
+  // 找出彼此不重疊、不壓到別人名牌、也不超出桌面的最大尺寸，設成 --zw 給 CSS 用。
+  // 放法（felt 上的 class，CSS 照著擺）：
+  //   一般：上下家的牌在名牌前面（往桌子中間），左右家的牌在名牌旁邊
+  //   narrow（手機、直式）：左右家的牌改放在名牌下方
+  //   beside（矮又寬的螢幕）：上下家的牌改放在名牌右邊，不用上下搶中間那一條
+  fitZones() {
+    const felt = this.felt;
+    const narrow = felt.classList.contains('portrait') || COMPACT_MQ.matches;
+    if (!felt.clientWidth) return;
+    const cs = getComputedStyle(felt);
+    const num = (k, d) => { const v = parseFloat(cs.getPropertyValue(k)); return Number.isFinite(v) ? v : d; };
+    const gap = num('--zgap', 8); // 名牌和出牌區的距離（上下）
+    const side = num('--zside', 10); // 名牌和出牌區的距離（左右）
+    const lab = num('--zlab', 20); // 牌型標籤佔的高度
+    const labk = num('--zlabk', 0); // 標籤往上蓋住牌的比例（乘上牌寬）
+    const labW = num('--zlabw', 64); // 標籤放在牌右邊時大約的寬度
+    const maxW = num('--zmax', 72);
+    const minW = 22;
+    const f = felt.getBoundingClientRect();
+    const ox = f.left + felt.clientLeft;
+    const oy = f.top + felt.clientTop;
+    const W = felt.clientWidth;
+    const H = felt.clientHeight;
+    const seats = [...this.seatsEl.querySelectorAll('.b2-seat')].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { pos: el.dataset.pos, empty: el.classList.contains('empty'), s: { l: r.left - ox, t: r.top - oy, r: r.right - ox, b: r.bottom - oy } };
+    });
+    // 跟 CSS 的 .b2-zone.pos-* 規則一樣的位置
+    const zoneAt = (mode, { pos, s }, w) => {
+      const zw = 3 * w; // 5 張牌、每張疊一半
+      const zh = 1.4 * w + lab - labk * w;
+      const cx = (s.l + s.r) / 2;
+      const cy = (s.t + s.b) / 2;
+      if (mode === 'beside' && (pos === 'top' || pos === 'bottom')) {
+        const bw = zw + 6 + labW;
+        return { l: s.r + side, r: s.r + side + bw, t: cy - 0.7 * w, b: cy + 0.7 * w };
+      }
+      if (pos === 'top') return { l: cx - zw / 2, r: cx + zw / 2, t: s.b + gap, b: s.b + gap + zh };
+      if (pos === 'bottom') return { l: cx - zw / 2, r: cx + zw / 2, t: s.t - gap - zh, b: s.t - gap };
+      if (mode === 'narrow') {
+        return pos === 'left' ? { l: s.l, r: s.l + zw, t: s.b + gap, b: s.b + gap + zh }
+          : { l: s.r - zw, r: s.r, t: s.b + gap, b: s.b + gap + zh };
+      }
+      return pos === 'left' ? { l: s.r + side, r: s.r + side + zw, t: cy - zh / 2, b: cy + zh / 2 }
+        : { l: s.l - side - zw, r: s.l - side, t: cy - zh / 2, b: cy + zh / 2 };
+    };
+    const hit = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+    const fits = (mode, w) => {
+      const zones = seats.filter((x) => !x.empty).map((x) => ({ x, z: zoneAt(mode, x, w) }));
+      return zones.every(({ x, z }) => z.l >= 0 && z.t >= 0 && z.r <= W && z.b <= H
+        && zones.every((o) => o.x === x || !hit(z, o.z))
+        && seats.every((o) => o === x || !hit(z, o.s)));
+    };
+    const best = (mode) => {
+      if (fits(mode, maxW)) return maxW;
+      let lo = minW;
+      let hi = maxW;
+      for (let k = 0; k < 8; k++) { const mid = (lo + hi) / 2; if (fits(mode, mid)) lo = mid; else hi = mid; }
+      return lo;
+    };
+    let mode = narrow ? 'narrow' : 'wide';
+    let w = best(mode);
+    if (!narrow && w < 40) {
+      const b = best('beside');
+      if (b > w + 4) { mode = 'beside'; w = b; }
+    }
+    felt.classList.toggle('narrow', mode === 'narrow');
+    felt.classList.toggle('beside', mode === 'beside');
+    felt.style.setProperty('--zw', `${Math.floor(w)}px`);
+  }
+
+  // 每個人面前：這一輪最後出的牌（目前最大的那手會亮起來，被壓過的淡一點）或「過」，
+  // 一直留到這一輪結束；大家都過之後，最後那手牌淡淡留著，直到下一手出牌
+  zoneFor(g, i, pos, isMe) {
+    if (!g || !g.players.includes(i)) return null;
+    let entry = null;
+    for (let k = g.trick.length - 1; k >= 0; k--) if (g.trick[k].seat === i) { entry = g.trick[k]; break; }
+    const cls = `b2-zone pos-${pos} ${isMe ? 'mine' : ''}`;
+    // 一張牌一局只會出一次：用「局數 + 牌」當動畫的 key，重畫、變淡都不會再翻一次
+    const cards = (list) => h('div', { class: 'b2-cards' }, list.map((c, k) => flipIn(cardEl(c, 'zone'), `z${g.id}:${c}`, k * 70)));
+    if (entry && entry.pass) {
+      // 這一輪第一手的牌一局只會出現一次，拿來分辨是哪一輪的「過」
+      const trickKey = `${g.trick[0].cards ? g.trick[0].cards.join('') : ''}:${g.trick.indexOf(entry)}`;
+      return h('div', { class: `${cls} pass` }, flipIn(h('div', { class: 'b2-pass' }, '過'), `zp${g.id}:${trickKey}`));
+    }
+    if (entry) {
+      const top = g.lastPlay && g.lastPlay.seat === i && g.lastPlay.cards.join() === entry.cards.join();
+      return h('div', { class: `${cls} ${top ? 'top' : 'beaten'}` },
+        cards(entry.cards),
+        h('div', { class: 'b2-zone-label' }, top && g.finale ? `🏆 ${entry.name}・出完了` : entry.name));
+    }
+    if (!g.lastPlay && g.prevPlay && g.prevPlay.seat === i) {
+      return h('div', { class: `${cls} prev` },
+        cards(g.prevPlay.cards),
+        h('div', { class: 'b2-zone-label' }, `${g.prevPlay.name}・沒人要`));
+    }
+    return null;
   }
 
   renderCenter(t) {
-    const g = t.game;
-    const nameOf = (seat) => (t.seats[seat] ? t.seats[seat].name : '?');
-    if (g) {
-      const parts = [];
-      if (g.lastPlay) {
-        parts.push(h('div', { class: 'b2-last' },
-          h('div', { class: 'b2-cards' }, g.lastPlay.cards.map((c, k) => flipIn(cardEl(c, 'lg'), `p${g.id}:${c}`, k * 90))),
-          h('div', { class: 'b2-label' }, h('b', {}, nameOf(g.lastPlay.seat)), ` 出 ${g.lastPlay.name}`)));
-      } else {
-        parts.push(h('div', { class: 'b2-free' }, `${nameOf(g.turn)} 自由出牌`,
-          g.mustInclude ? h('div', { class: 'muted' }, `第一手必須包含 ${cardText(g.mustInclude)}`) : null));
-      }
-      const recent = g.trick.slice(-6).map((x) => h('span', { class: 'trick-item' },
-        nameOf(x.seat), x.pass ? '：過' : `：${x.name}`));
-      if (recent.length) parts.push(h('div', { class: 'trick-log' }, recent));
-      this.centerEl.replaceChildren(...parts);
+    // 牌局中（和一局剛結束、最後一手還留在桌上時）桌子中間保持空的：
+    // 出的牌都在每個人面前，輪到誰看發光的名牌，自己的提示在手牌區
+    if (this.viewGame(t)) {
+      this.centerEl.replaceChildren();
       return;
     }
     const parts = [];
@@ -312,7 +449,8 @@ export class BigTwoView {
     }
     const selInfo = h('div', { class: 'sel-info' },
       sel.length ? [`已選 ${sel.length} 張`, combo ? `：${combo.name} ` : ' ', h('span', { class: canPlay || verdict.startsWith('✔') ? 'good' : 'bad' }, verdict)]
-        : (me.myTurn ? (me.leading ? '輪到你自由出牌！' : '輪到你了！出牌或過') : '等待其他玩家…'));
+        : me.myTurn ? (me.leading ? (g.mustInclude ? `輪到你先出！要包含 ${cardText(g.mustInclude)}` : '輪到你自由出牌！') : '輪到你了！出牌或過')
+          : `${t.seats[g.turn] ? t.seats[g.turn].name : '其他玩家'} ${g.mustInclude ? '先出' : g.lastPlay ? '出牌中' : '自由出牌'}…`);
 
     this.countdownEl = h('div', { class: 'countdown' });
     const controls = h('div', { class: 'b2-controls' },
@@ -360,25 +498,25 @@ export class BigTwoView {
     return groups;
   }
 
+  // 牌型快選：七種牌型固定排好（位置不會跳），手上沒有的（或輪到你但壓不過的）反灰
   comboBar(t) {
     const groups = this.comboGroups(t);
-    const order = ['pair', 'triple', 'straight', 'flush', 'fullhouse', 'fourkind', 'straightflush'];
+    const order = ['pair', 'triple', 'straight', 'flush', 'fullhouse', 'fourkind', 'straightflush']
+      .filter((type) => this.opts.allowFlush || (type !== 'flush' && type !== 'straightflush'));
     const selKey = [...this.selected].sort().join();
-    const btns = order.filter((type) => groups.has(type)).map((type) => {
-      const list = groups.get(type);
+    const btns = order.map((type) => {
+      const list = groups.get(type) || [];
       const active = list.some((p) => [...p.cards].sort().join() === selKey);
       return h('button', {
         class: `btn small combo-btn ${active ? 'active' : ''}`,
-        title: `幫你選好${R.TYPE_NAMES[type]}，再按一次換下一組`,
+        disabled: !list.length,
+        title: list.length ? `幫你選好${R.TYPE_NAMES[type]}，再按一次換下一組` : `沒有能出的${R.TYPE_NAMES[type]}`,
         onclick: () => this.pickCombo(type),
       }, R.TYPE_NAMES[type], list.length > 1 ? h('span', { class: 'combo-count' }, list.length) : null);
     });
-    if (!btns.length) {
-      const g = t.game;
-      const following = t.me.myTurn && g.lastPlay;
-      return h('div', { class: 'b2-combos empty' }, following ? '沒有能壓過的牌型（單張可以直接點牌或按提示）' : '');
-    }
-    return h('div', { class: 'b2-combos' }, h('span', { class: 'combo-label' }, '快選'), btns);
+    const g = t.game;
+    const single = t.me.myTurn && g.lastPlay && g.lastPlay.cards.length === 1;
+    return h('div', { class: 'b2-combos' }, h('span', { class: 'combo-label' }, single ? '單張直接點牌' : '快選'), btns);
   }
 
   // 按一次選最小的一組，再按一次換下一組（由小到大輪流）

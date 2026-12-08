@@ -26,7 +26,7 @@ module.exports = {
   // 預設房間（伺服器啟動時建立，永不刪除）
   DEFAULT_ROOMS: [
     { type: 'holdem', name: '德州撲克・小額桌', settings: { sb: 500, bb: 1000, ante: 0, maxSeats: 9, actionTime: 30 } },
-    { type: 'holdem', name: '德州撲克・高額桌', settings: { sb: 5000, bb: 10000, ante: 1000, maxSeats: 6, actionTime: 30 } },
+    { type: 'holdem', name: '德州撲克・高額桌', settings: { sb: 40_000, bb: 80_000, ante: 8_000, maxSeats: 6, actionTime: 30 } },
     { type: 'bigtwo', name: '大老二・每張 1,000', settings: { stake: 1000, maxSeats: 4, actionTime: 30, allowFlush: true, bombs: false } },
   ],
 

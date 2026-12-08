@@ -228,7 +228,7 @@ class BigTwoTable extends BaseTable {
     const ms = this.settings.actionTime * 1000;
     g.deadline = Date.now() + ms;
     if (p.bot) {
-      const think = 800 + Math.random() * 1200;
+      const think = 1500 + Math.random() * 1300; // 慢一點，讓大家看清楚上一手
       g.deadline = Date.now() + think;
       this.turnTimer = this.later(() => this.botMove(), think);
     } else if (p.auto) {
@@ -320,6 +320,7 @@ class BigTwoTable extends BaseTable {
     p.hand = p.hand.filter((c) => !cards.includes(c));
     p.lastAction = combo.name;
     g.mustInclude = null;
+    g.prevPlay = null;
     g.lastPlay = { seat: i, cards: sorted, combo };
     g.trick.push({ seat: i, cards: sorted, name: combo.name });
     g.playedCount++;
@@ -340,6 +341,7 @@ class BigTwoTable extends BaseTable {
     if (next === g.lastPlay.seat) {
       const leader = this.seats[next];
       this.addLog(`${p.name} 過。其他人都過，${leader.name} 取得出牌權`);
+      g.prevPlay = { seat: g.lastPlay.seat, cards: g.lastPlay.cards, name: g.lastPlay.combo.name };
       g.lastPlay = null;
       g.trick = [];
       for (const s of g.players) this.seats[s].lastAction = null;
@@ -481,7 +483,8 @@ class BigTwoTable extends BaseTable {
         deadline: g.deadline,
         players: g.players,
         lastPlay: g.lastPlay && { seat: g.lastPlay.seat, cards: g.lastPlay.cards, name: g.lastPlay.combo.name, combo: g.lastPlay.combo },
-        trick: g.trick.slice(-12),
+        trick: g.trick,
+        prevPlay: g.prevPlay || null,
         mustInclude: g.mustInclude,
       } : null,
       startAt: this.startAt,

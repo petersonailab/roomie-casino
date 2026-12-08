@@ -208,3 +208,36 @@ test('大老二：第一手必須包含梅花 3，且不能壓不過', (t) => {
   advance(t, 31_000);
   assert.notStrictEqual(table.game.turn, table.seats.indexOf(q));
 });
+
+test('大老二：這一輪每個人出的牌都在狀態裡，大家都過之後留著「沒人要」的那手', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const store = fakeStore();
+  const table = new BigTwoTable({ id: 'b', name: 'B', store, settings: { stake: 10 } });
+  for (let i = 0; i < 4; i++) table.sit(users[i], i, 5000);
+  for (let i = 0; i < 4; i++) table.setReady(users[i].id, true);
+  t.mock.timers.tick(2000);
+  const first = table.game.turn;
+  const p = table.seats[first];
+  table.play(p.userId, ['3c']);
+  const lead = { seat: first, cards: ['3c'], name: '單張' };
+  for (let k = 0; k < 2; k++) {
+    const q = table.seats[table.game.turn];
+    table.pass(q.userId);
+    const s = table.stateFor(q.userId).game;
+    assert.strictEqual(s.trick.length, k + 2); // 首家的牌 + 到目前為止的「過」
+    assert.deepStrictEqual(s.trick[0], lead);
+    assert.strictEqual(s.prevPlay, null);
+  }
+  // 第三家也過：這一輪結束，出牌權回到首家，剛剛那手變成「沒人要」
+  table.pass(table.seats[table.game.turn].userId);
+  let s = table.stateFor(p.userId).game;
+  assert.strictEqual(s.turn, first);
+  assert.strictEqual(s.lastPlay, null);
+  assert.deepStrictEqual(s.trick, []);
+  assert.deepStrictEqual(s.prevPlay, lead);
+  // 下一手出牌後就清掉
+  table.play(p.userId, R.findPlays(p.hand, null, table.ruleOpts, null)[0].cards);
+  s = table.stateFor(p.userId).game;
+  assert.strictEqual(s.prevPlay, null);
+  assert.strictEqual(s.trick.length, 1);
+});

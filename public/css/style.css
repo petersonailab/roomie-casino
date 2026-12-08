@@ -236,13 +236,36 @@ input[type=checkbox] { accent-color: var(--gold); width: 16px; height: 16px; }
 .rules ul { margin: 0; padding-left: 20px; line-height: 1.8; }
 
 /* ---------- 撲克牌 ---------- */
+/* 立體感：牌面由左上往右下微微變暗，下緣有一層「牌的厚度」，再加上落在桌上的影子；
+   厚度和影子都跟著牌的大小縮放（--w）。四組陰影的數量和順序都一樣，翻牌、選牌時才能平順過渡 */
 .card {
   --w: var(--cw);
+  --edge: max(1px, calc(var(--w) * .035));
+  --card-face: linear-gradient(165deg, #ffffff 0%, #fbfbfd 45%, #e6e6ed 100%);
+  --card-back: repeating-linear-gradient(45deg, #b3263a 0 4px, #8e1b2c 4px 8px);
+  --card-shadow:
+    inset 0 0 0 1px #0000001f,
+    inset 0 -2px 0 #00000012,
+    0 var(--edge) 0 #c5c5d0,
+    0 calc(var(--edge) + 1px) 0 #85859a,
+    0 calc(var(--edge) + 3px) calc(var(--w) * .14) #00000094;
+  --card-shadow-lift:
+    inset 0 0 0 1px #0000001f,
+    inset 0 -2px 0 #00000012,
+    0 var(--edge) 0 #c5c5d0,
+    0 calc(var(--edge) + 1px) 0 #85859a,
+    0 calc(var(--edge) + 10px) calc(var(--w) * .3) #0000008a;
+  --card-back-shadow:
+    inset 0 0 0 2px #fff,
+    inset 0 -2px 0 #0000,
+    0 var(--edge) 0 #c5c5d0,
+    0 calc(var(--edge) + 1px) 0 #85859a,
+    0 calc(var(--edge) + 10px) calc(var(--w) * .3) #0000008a;
   width: var(--w);
   height: calc(var(--w) * 1.4);
   border-radius: calc(var(--w) * .12);
-  background: linear-gradient(160deg, #fff, #f1f1f4);
-  box-shadow: 0 2px 6px #0007, inset 0 0 0 1px #0002;
+  background: var(--card-face);
+  box-shadow: var(--card-shadow);
   position: relative;
   display: inline-block;
   font-family: Georgia, "Times New Roman", serif;
@@ -256,16 +279,15 @@ input[type=checkbox] { accent-color: var(--gold); width: 16px; height: 16px; }
 .card .c-rank { position: absolute; left: 8%; top: 4%; font-size: calc(var(--w) * .38); line-height: 1; letter-spacing: -1px; }
 .card .c-suit { position: absolute; left: 9%; top: 32%; font-size: calc(var(--w) * .3); line-height: 1; }
 .card .c-big { position: absolute; right: 8%; bottom: 4%; font-size: calc(var(--w) * .58); line-height: 1; }
-.card.back { background: repeating-linear-gradient(45deg, #b3263a 0 4px, #8e1b2c 4px 8px); border: 2px solid #fff; }
+.card.back { background: var(--card-back); border: 2px solid #fff; }
 .card.slot { background: #ffffff10; box-shadow: inset 0 0 0 1px #ffffff26; }
-.card.xs { --w: 22px; border-width: 1px; }
 /* 桌上的牌跟著桌子大小縮放（cqw/cqh = 桌面容器的寬/高），大螢幕上牌就更大 */
 .card.sm { --w: clamp(46px, min(5.4cqw, 10.8cqh), 76px); }
 .card.md { --w: clamp(66px, min(7.8cqw, 15.6cqh), 112px); }
 .card.lg { --w: clamp(78px, min(9.4cqw, 18.8cqh), 132px); }
 .card.deal { animation: deal .35s ease-out; }
 @keyframes deal { from { transform: translateY(-30px) scale(.5) rotate(-10deg); opacity: 0; } }
-.card.best { box-shadow: 0 0 0 3px var(--gold), 0 0 18px #f5c542aa; transform: translateY(-5px); }
+.card.best { box-shadow: var(--card-shadow-lift), 0 0 0 3px var(--gold), 0 0 18px #f5c542aa; transform: translateY(-5px); }
 
 /* 翻牌動畫：前半段是牌背轉到側面，過了一半換成正面轉回來 */
 .card.flip { animation: card-flip .52s linear backwards; animation-delay: var(--fd, 0ms); }
@@ -273,18 +295,15 @@ input[type=checkbox] { accent-color: var(--gold); width: 16px; height: 16px; }
 @keyframes card-flip {
   0% {
     transform: perspective(800px) translateY(-6px) rotateY(180deg) scale(1.12);
-    background: repeating-linear-gradient(45deg, #b3263a 0 4px, #8e1b2c 4px 8px);
-    box-shadow: 0 10px 18px #0008, inset 0 0 0 2px #fff;
+    background: var(--card-back);
+    box-shadow: var(--card-back-shadow);
   }
-  49.9% {
-    background: repeating-linear-gradient(45deg, #b3263a 0 4px, #8e1b2c 4px 8px);
-    box-shadow: 0 10px 18px #0008, inset 0 0 0 2px #fff;
-  }
-  50% { background: linear-gradient(160deg, #fff, #f1f1f4); box-shadow: 0 10px 18px #0008, inset 0 0 0 1px #0002; }
+  49.9% { background: var(--card-back); box-shadow: var(--card-back-shadow); }
+  50% { background: var(--card-face); box-shadow: var(--card-shadow-lift); }
   100% {
     transform: perspective(800px) translateY(0) rotateY(0deg) scale(1);
-    background: linear-gradient(160deg, #fff, #f1f1f4);
-    box-shadow: 0 2px 6px #0007, inset 0 0 0 1px #0002;
+    background: var(--card-face);
+    box-shadow: var(--card-shadow);
   }
 }
 @keyframes card-flip-face { 0%, 49.9% { opacity: 0; } 50%, 100% { opacity: 1; } }
@@ -307,15 +326,25 @@ input[type=checkbox] { accent-color: var(--gold); width: 16px; height: 16px; }
   border: 14px solid #5a3a1e;
   box-shadow: 0 0 0 3px #2b1a0b, 0 0 0 6px #8a6236, inset 0 0 60px #0009, 0 20px 50px #000a;
 }
-.bigtwo-felt { background: radial-gradient(ellipse at center, #36508f 0%, #172447 75%); }
+/* 大老二：紅色絨布桌面、金色細框 */
+.felt.bigtwo-felt {
+  background: radial-gradient(ellipse at 50% 45%, #b8303f 0%, #951f30 36%, #6c1423 68%, #470b16 100%);
+  border-color: #4b2a12;
+  box-shadow: 0 0 0 3px #1c0f05, 0 0 0 6px #b8913f, inset 0 0 70px #000b, 0 20px 50px #000a;
+}
+.bigtwo-felt::before { content: ''; position: absolute; inset: 12px; border-radius: inherit; border: 2px solid #ffd66624; pointer-events: none; }
+/* 大老二的桌子可以比德州的橢圓更寬（最寬 2.8 : 1）：矮又寬的筆電螢幕上，每個人面前的出牌區才放得下 */
+.felt.bigtwo-felt { width: min(100cqw, 280cqh); height: min(100cqh, 60cqw); }
 @container felt (max-aspect-ratio: 6/5) {
-  .felt { width: min(100cqw, 72cqh); height: min(100cqh, 139cqw); }
+  .felt, .felt.bigtwo-felt { width: min(100cqw, 72cqh); height: min(100cqh, 139cqw); }
 }
 .felt.portrait .felt-logo { top: 30%; }
 .felt.portrait .b2-seat.pos-left, .felt.portrait .b2-seat.pos-right { top: 27%; }
 .felt.portrait .b2-seat.pos-top { top: 3%; }
 .felt.portrait .b2-center { top: 57%; width: 86%; }
 .felt-logo { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); font-weight: 900; font-size: 22px; letter-spacing: 6px; color: #ffffff12; pointer-events: none; white-space: nowrap; }
+.felt.bigtwo-felt .felt-logo { top: 50%; transform: translate(-50%, -50%); font-size: clamp(20px, 6.5cqh, 44px); letter-spacing: .6em; text-indent: .6em; color: #ffd66617; }
+.felt.portrait.bigtwo-felt .felt-logo { top: 46%; }
 .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 8px; width: 70%; z-index: 2; }
 .stage { font-size: 12px; color: #ffffffaa; letter-spacing: 1px; }
 .board { display: flex; gap: 6px; }
@@ -463,18 +492,58 @@ input[type=range].raise-range::-moz-range-thumb { width: 26px; height: 26px; bor
 .card-count { background: var(--red); color: #fff; font-weight: 800; font-size: 12px; padding: 2px 7px; border-radius: 999px; margin-left: 2px; }
 .card-count:not(.low) { background: #ffffff22; }
 .card-count.low { animation: blink .6s infinite alternate; }
-.mini-backs { display: flex; }
-.mini-backs .card + .card { margin-left: -15px; }
 .seat-tags { display: flex; gap: 4px; }
 .seat-status.pass { color: var(--muted); }
 .seat-status.auto { background: #7b3fe4; }
 .b2-center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 8px; z-index: 2; width: 56%; }
-.b2-last { display: flex; flex-direction: column; align-items: center; gap: 6px; animation: fade .25s; }
-.b2-cards { display: flex; gap: 4px; }
-.b2-label { background: #0008; padding: 3px 12px; border-radius: 999px; font-size: 13px; }
-.b2-free { font-size: 18px; font-weight: 700; text-align: center; background: #0006; padding: 10px 18px; border-radius: 12px; }
-.trick-log { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; font-size: 11px; color: #ffffffaa; }
-.trick-item { background: #0005; padding: 1px 7px; border-radius: 999px; }
+/* 每個人面前的出牌區：放在座位裡面，跟著名牌位置走（下＝往上長、上＝往下長、左右＝往中間長）。
+   牌的大小 --zw 由 bigtwo.js 的 fitZones() 依照桌面大小和名牌位置算出來（每個人都出 5 張也不會疊在一起），
+   --zgap / --zside / --zlab / --zlabk / --zmax 是它計算時要用的間距、標籤高度和上限 */
+.felt.bigtwo-felt { --zw: 44px; --zgap: 10px; --zside: 14px; --zlab: 24px; --zlabk: 0; --zlabw: 64px; --zmax: 76px; }
+.b2-seat.pos-top { flex-direction: row; align-items: center; } /* 上家的「託管」等標籤放在名牌旁邊，出的牌才能靠近一點 */
+.b2-zone { position: absolute; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; width: max-content; pointer-events: none; --zx: 0px; --zy: 0px; }
+.b2-zone.pos-bottom { left: 50%; bottom: calc(100% + var(--zgap)); transform: translateX(-50%); --zy: 70px; }
+.b2-zone.pos-top { left: 50%; top: calc(100% + var(--zgap)); transform: translateX(-50%); --zy: -60px; }
+.b2-zone.pos-left { left: calc(100% + var(--zside)); top: 50%; transform: translateY(-50%); --zx: -70px; }
+.b2-zone.pos-right { right: calc(100% + var(--zside)); top: 50%; transform: translateY(-50%); --zx: 70px; }
+/* 窄的桌面（手機、直式）：左右兩家出的牌放在名牌下方、靠外側對齊 */
+.felt.narrow .b2-zone.pos-left { left: 0; top: calc(100% + var(--zgap)); transform: none; align-items: flex-start; --zx: 0px; --zy: -40px; }
+.felt.narrow .b2-zone.pos-right { left: auto; right: 0; top: calc(100% + var(--zgap)); transform: none; align-items: flex-end; --zx: 0px; --zy: -40px; }
+/* 矮又寬的桌面：上下兩家的牌放在名牌右邊、標籤在牌的右邊 */
+.felt.beside .b2-zone.pos-top, .felt.beside .b2-zone.pos-bottom { left: calc(100% + var(--zside)); right: auto; top: 50%; bottom: auto; transform: translateY(-50%); flex-direction: row; gap: 6px; --zx: -60px; --zy: 0px; }
+.felt.beside .b2-zone.pos-top .b2-zone-label, .felt.beside .b2-zone.pos-bottom .b2-zone-label { margin-top: 0; }
+.b2-cards { display: flex; }
+.card.zone { --w: var(--zw); }
+.b2-zone .card + .card { margin-left: calc(var(--w) * -.5); }
+.b2-zone.top .b2-cards { filter: drop-shadow(0 0 8px #ffd666b0); }
+.b2-zone.beaten .b2-cards { transform: scale(.86); filter: brightness(.7) saturate(.6); } /* 變暗、不要變透明（不然會透出紅色桌面） */
+.b2-zone.prev .b2-cards { transform: scale(.9); filter: brightness(.6) saturate(.5); }
+.b2-zone.prev .b2-zone-label { opacity: .8; }
+.b2-zone-label { position: relative; font-size: 12px; font-weight: 700; line-height: 1.6; padding: 0 10px; border-radius: 999px; background: #000c; color: #fff; white-space: nowrap; box-shadow: 0 2px 6px #0006; }
+.b2-zone.top .b2-zone-label { background: linear-gradient(180deg, #ffe08a, #e2a826); color: #2a1d00; }
+.b2-zone.beaten .b2-zone-label { opacity: .75; }
+.b2-pass { font-size: clamp(12px, calc(var(--zw) * .4), 20px); font-weight: 900; letter-spacing: .3em; padding: .2em .5em .2em .8em; border-radius: 999px; color: #ececf2; background: #000c; border: 1px solid #ffffff33; box-shadow: 0 3px 10px #0008; }
+.b2-pass.flip { animation: pass-pop .4s cubic-bezier(.2, 1.5, .4, 1) backwards; animation-delay: var(--fd, 0ms); }
+@keyframes pass-pop { from { transform: scale(.3); opacity: 0; } }
+/* 出牌動畫：別人的牌從他那邊飛過來翻開；自己的牌從手牌滑上來（本來就是正面，不用翻） */
+.b2-zone .card.flip { animation-name: zone-flip; }
+@keyframes zone-flip {
+  0% {
+    transform: perspective(800px) translate(var(--zx), var(--zy)) rotateY(180deg) scale(.75);
+    background: var(--card-back);
+    box-shadow: var(--card-back-shadow);
+  }
+  49.9% { background: var(--card-back); box-shadow: var(--card-back-shadow); }
+  50% { background: var(--card-face); box-shadow: var(--card-shadow-lift); }
+  100% {
+    transform: perspective(800px) translate(0, 0) rotateY(0deg) scale(1);
+    background: var(--card-face);
+    box-shadow: var(--card-shadow);
+  }
+}
+.b2-zone.mine .card.flip { animation-name: zone-slide; animation-timing-function: cubic-bezier(.2, .8, .3, 1); }
+.b2-zone.mine .card.flip > span { animation: none; }
+@keyframes zone-slide { from { transform: translate(var(--zx), var(--zy)) scale(1.12); opacity: 0; } }
 .b2-wait { text-align: center; font-size: 17px; font-weight: 700; background: #0006; padding: 10px 18px; border-radius: 12px; }
 .b2-results { background: #000c; border: 1px solid var(--gold2); border-radius: 12px; padding: 10px 14px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
 .res-title { font-size: 16px; text-align: center; }
@@ -483,13 +552,15 @@ input[type=range].raise-range::-moz-range-thumb { width: 26px; height: 26px; bor
 .res-cards { grid-column: 1 / -1; display: flex; }
 .res-cards .card { --w: 40px; }
 .res-cards .card + .card { margin-left: -18px; }
-.b2-hand-area { flex-direction: column; align-items: stretch; container-type: inline-size; gap: 8px; }
+/* 單行的直向 flex：子元素寬度跟著手牌區走（會換行的話，每一行會被最寬的內容撐開，牌型快選一多就超出螢幕） */
+.b2-hand-area { flex-direction: column; flex-wrap: nowrap; align-items: stretch; container-type: inline-size; gap: 8px; }
+.b2-hand-area > * { min-width: 0; }
 .b2-hand { display: flex; justify-content: center; padding-top: 20px; --cw: clamp(78px, 8.6cqw, 116px); }
 .b2-hand .card.hand { cursor: pointer; }
 .b2-hand .card.hand + .card.hand { margin-left: clamp(calc(var(--cw) * -0.72), calc((100cqw - 28px - var(--n, 13) * var(--cw)) / (var(--n, 13) - 1)), calc(var(--cw) * -0.3)); }
 .b2-hand .card.hand:hover { transform: translateY(-6px); }
-.b2-hand .card.hand.selected { transform: translateY(-18px); box-shadow: 0 0 0 2px var(--gold), 0 6px 14px #000a; }
-.b2-hand .card.must { box-shadow: 0 0 0 2px #4c8dff, 0 0 12px #4c8dffaa; }
+.b2-hand .card.hand.selected { transform: translateY(-18px); box-shadow: var(--card-shadow-lift), 0 0 0 2px var(--gold); }
+.b2-hand .card.must { box-shadow: var(--card-shadow), 0 0 0 2px #4c8dff, 0 0 12px #4c8dffaa; }
 .b2-hand.my-turn { filter: drop-shadow(0 0 10px #f5c54255); }
 .b2-bottom { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .b2-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; flex: 1 1 auto; justify-content: center; }
@@ -523,8 +594,9 @@ input[type=range].raise-range::-moz-range-thumb { width: 26px; height: 26px; bor
   .card-count { font-size: 11px; }
   .stage { font-size: 11px; }
   .results, .b2-results { font-size: 12px; }
-  .b2-label { font-size: 12px; }
-  .b2-free, .b2-wait { font-size: 15px; padding: 8px 14px; }
+  .b2-wait { font-size: 15px; padding: 8px 14px; }
+  .felt.bigtwo-felt { --zlab: 22px; --zmax: 64px; }
+  .b2-zone-label { font-size: 11px; }
   .decision { flex-basis: 360px; gap: 8px; }
   .decision-btns { gap: 8px; }
   .decision-btns .btn { padding: 12px 14px; font-size: 16px; font-weight: 700; }
@@ -580,8 +652,6 @@ input[type=range].raise-range::-moz-range-thumb { width: 26px; height: 26px; bor
   .chip-icon.flying { --chip: 20px; }
   .pot { font-size: 14px; padding: 4px 12px 4px 5px; }
   .pot .chip-icon { --chip: 20px; }
-  .b2-cards { gap: 2px; }
-  .b2-cards .card.lg { --w: 46px; }
   .res-cards .card { --w: 30px; }
   .res-cards .card + .card { margin-left: -14px; }
   .seat-status, .seat-hand { font-size: 10px; }
@@ -769,10 +839,8 @@ html:has(body.in-table), body.in-table { overscroll-behavior: none; }
 .lobby > *, .bank > * { min-width: 0; }
 
 /* 大老二：牌型快捷鍵 */
-.b2-combos { flex: 1 1 100%; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center; }
-.b2-combos.empty { font-size: 12px; color: var(--muted); }
-.b2-combos.empty:empty { display: none; }
-.combo-label { font-size: 12px; color: var(--muted); margin-right: 2px; }
+.b2-combos { flex: 1 1 auto; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.combo-label { flex: none; white-space: nowrap; font-size: 12px; color: var(--muted); margin-right: 2px; }
 .combo-btn { padding: 7px 13px; font-size: 14px; border-radius: 999px; background: #22305a; border-color: #34457a; display: inline-flex; align-items: center; gap: 5px; }
 .combo-btn.active { background: linear-gradient(180deg, #ffd666, var(--gold2)); color: #2a1d00; border-color: #e8b52c; }
 .combo-count { font-size: 11px; background: #0005; border-radius: 999px; padding: 0 6px; line-height: 16px; font-weight: 700; }
@@ -838,7 +906,10 @@ html:has(body.in-table), body.in-table { overscroll-behavior: none; }
   .seat.folded .mini-hole { display: none; }
 
   /* 大老二 */
-  .mini-backs { display: none; } /* 名牌上已經有張數 */
+  /* 牌型標籤小一點，往上蓋住牌的下緣（右下角的大花色），省一點高度 */
+  .felt.bigtwo-felt { --zgap: 5px; --zside: 8px; --zlab: 18px; --zlabk: .3; --zmax: 56px; }
+  .b2-zone { gap: 2px; }
+  .b2-zone-label { font-size: 10px; padding: 0 7px; margin-top: calc(var(--zw) * -.3); }
   .b2-seat .seat-box { padding: 3px 7px; gap: 5px; min-width: 0; }
   .b2-seat .seat-name { font-size: 12px; max-width: 64px; }
   .b2-seat .seat-stack { font-size: 11px; }
@@ -847,7 +918,7 @@ html:has(body.in-table), body.in-table { overscroll-behavior: none; }
   .b2-controls .btn { flex: 1; padding: 11px 2px; font-size: 13px; min-width: 0; }
   .side-toggle-label { display: none; }
   .chip-icon { --chip: 16px; }
-  .b2-combos { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .b2-combos { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   .b2-combos::-webkit-scrollbar { display: none; }
   .combo-btn { flex: none; padding: 6px 11px; font-size: 13px; }
   .raise-input { width: 92px; }
@@ -857,6 +928,8 @@ html:has(body.in-table), body.in-table { overscroll-behavior: none; }
   .b2-controls .countdown { flex: none; }
   .b2-bottom { gap: 6px; }
   .b2-bottom .my-info { flex: 1 1 100%; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  /* 狀態文字固定一行（太長就「…」），手牌區高度才不會一下高一下矮、把桌子擠來擠去 */
+  .b2-bottom .my-info .sel-info { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .b2-ready { gap: 10px; }
   .b2-ready .btn.big { padding: 12px 26px; }
 }
@@ -939,6 +1012,12 @@ html:has(body.in-table), body.in-table { overscroll-behavior: none; }
   .b2-controls .countdown { flex: 1 1 100%; text-align: left; }
   .b2-ready { flex-direction: column; flex: none; }
   .b2-hand-area > .action-hint { grid-area: side; padding: 10px; }
+  /* 大老二桌子用滿整塊空間（圓角長方形），上下兩家的名牌往邊緣靠，中間留給出的牌 */
+  .felt-wrap .felt.bigtwo-felt { width: 100%; height: 100%; border-radius: 28px; }
+  .b2-seat.pos-top { top: 3%; }
+  .b2-seat.pos-bottom { bottom: 3%; }
+  .b2-bottom .my-info { flex-wrap: wrap; row-gap: 2px; }
+  .b2-bottom .my-info .sel-info { flex-basis: 100%; }
 }
 
 /* ================= 麻將 ================= */
