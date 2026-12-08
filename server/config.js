@@ -40,6 +40,7 @@ module.exports = {
   ],
 
   EMPTY_ROOM_TTL_MS: 5 * 60_000, // 玩家自建房間無人後多久刪除
+  IDLE_KICK_MS: 5 * 60_000, // 暫離（德州）或斷線超過這麼久，自動離座、籌碼退回
 
   // 管理員（可以產生兌換碼）：玩家名稱，多個用逗號隔開。
   // 線上版在 Render 的 Environment 加上 ADMIN_USERS；自己電腦開伺服器也可以直接改下面這行，例如 'ADMIN_USERS || "小明,阿華"'

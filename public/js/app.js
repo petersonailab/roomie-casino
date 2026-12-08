@@ -4,6 +4,7 @@ import { socket, state, send, act, on } from './net.js';
 import { HoldemView } from './holdem.js';
 import { BigTwoView } from './bigtwo.js';
 import { MahjongView } from './mahjong.js';
+import { canDeleteRoom, deleteRoom } from './common.js';
 
 const appEl = $('#app');
 let shell = null; // { main, pills }
@@ -144,6 +145,13 @@ on('lobby', () => { if (currentView && currentView.onLobby) currentView.onLobby(
 on('table', (t) => {
   if (currentView && currentView.roomId === t.id && currentView.update) currentView.update(t);
 });
+// 正在看的房間被刪除了：回到大廳
+on('room:closed', (d) => {
+  if (currentView && currentView.roomId === d.roomId) {
+    toast(d.reason || '房間已經關閉', 'info', 4000);
+    location.hash = '#/lobby';
+  }
+});
 
 // ---------------- 路由 ----------------
 function destroyView() {
@@ -259,6 +267,11 @@ class LobbyView {
       return h('div', { class: 'room-group' },
         h('h3', {}, title),
         h('div', { class: 'room-grid' }, rooms.length ? rooms.map((r) => h('a', { class: `room-card ${r.type}`, href: `#/room/${r.id}` },
+          canDeleteRoom(r.id) ? h('button', {
+            class: 'room-del-btn',
+            title: '刪除這個房間',
+            onclick: (e) => { e.preventDefault(); e.stopPropagation(); deleteRoom(r.id, r.name); },
+          }, '🗑') : null,
           h('div', { class: 'room-name' }, { holdem: '♠ ', bigtwo: '♦ ', mahjong: '🀄 ' }[r.type], r.name),
           h('div', { class: 'room-meta' }, r.type === 'holdem' ? '盲注 ' : '', r.stakes),
           h('div', { class: 'room-meta muted' }, '買入 ', r.buyIn),

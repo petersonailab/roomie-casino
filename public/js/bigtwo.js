@@ -1,7 +1,7 @@
 // 大老二桌面
 import { h, fmt, cardEl, flipIn, cardText, sound, clock, confirmBox, toast, notifyTurn, buzz, keepAwake } from './util.js';
 import { state, act } from './net.js';
-import { chipsDialog, SidePanel, QuickChat, ChipFx, chipCount, timerPercent } from './common.js';
+import { chipsDialog, deleteRoomButton, SidePanel, QuickChat, ChipFx, chipCount, timerPercent } from './common.js';
 
 const R = window.BigTwoRules;
 const POSITIONS = { 2: ['bottom', 'top'], 3: ['bottom', 'right', 'left'], 4: ['bottom', 'right', 'top', 'left'] };
@@ -28,6 +28,7 @@ export class BigTwoView {
   }
 
   mount() {
+    this.delBtn = deleteRoomButton(this.roomId, () => (this.t ? this.t.name : '這個房間'));
     this.title = h('div', { class: 'table-title' });
     this.seatsEl = h('div', { class: 'b2-seats' });
     this.centerEl = h('div', { class: 'b2-center' });
@@ -43,6 +44,7 @@ export class BigTwoView {
           h('button', { class: 'btn ghost small', onclick: () => this.leave() }, '← 大廳'),
           this.title,
           this.quick.el,
+          this.delBtn,
           this.side.toggleBtn),
         h('div', { class: 'felt-wrap' }, this.felt),
         this.handArea),
@@ -82,8 +84,14 @@ export class BigTwoView {
     return { allowFlush: this.t.settings.allowFlush, bombs: this.t.settings.bombs };
   }
 
+  // 大廳資料更新（例如剛建好房間）：重新判斷能不能刪除房間
+  onLobby() {
+    this.delBtn.refresh();
+  }
+
   update(t) {
     this.t = t;
+    this.delBtn.refresh();
     clock.sync(t.serverNow);
     const g = t.game;
     const s = t.settings;

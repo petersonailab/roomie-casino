@@ -136,6 +136,10 @@ class BigTwoTable extends BaseTable {
     this.emit();
   }
 
+  busy() {
+    return !!this.game;
+  }
+
   // ---------------- 開局 ----------------
   checkStart() {
     if (this.game) return;

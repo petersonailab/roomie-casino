@@ -1,7 +1,7 @@
 // 麻將桌面（台灣十六張）
 import { h, fmt, fmtWan, sound, clock, confirmBox, toast, notifyTurn, buzz, keepAwake } from './util.js';
 import { state, act } from './net.js';
-import { chipsDialog, SidePanel, QuickChat, ChipFx, chipCount, timerPercent } from './common.js';
+import { chipsDialog, deleteRoomButton, SidePanel, QuickChat, ChipFx, chipCount, timerPercent } from './common.js';
 import { tileEl, backEl } from './tiles.js';
 
 const M = window.MahjongRules;
@@ -28,6 +28,7 @@ export class MahjongView {
   }
 
   mount() {
+    this.delBtn = deleteRoomButton(this.roomId, () => (this.t ? this.t.name : '這個房間'));
     this.title = h('div', { class: 'table-title' });
     this.areas = {};
     for (const pos of POS) this.areas[pos] = h('div', { class: `mj-area mj-${pos}` });
@@ -43,6 +44,7 @@ export class MahjongView {
           h('button', { class: 'btn ghost small', onclick: () => this.leave() }, '← 大廳'),
           this.title,
           this.quick.el,
+          this.delBtn,
           this.side.toggleBtn),
         h('div', { class: 'felt-wrap' }, this.felt),
         this.handArea),
@@ -82,8 +84,14 @@ export class MahjongView {
     return p ? p.name : '?';
   }
 
+  // 大廳資料更新（例如剛建好房間）：重新判斷能不能刪除房間
+  onLobby() {
+    this.delBtn.refresh();
+  }
+
   update(t) {
     this.t = t;
+    this.delBtn.refresh();
     clock.sync(t.serverNow);
     const g = t.game;
     const s = t.settings;

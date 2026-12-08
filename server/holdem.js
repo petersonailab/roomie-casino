@@ -122,6 +122,17 @@ class HoldemTable extends BaseTable {
     this.emit();
   }
 
+  busy() {
+    return !!(this.hand && !this.hand.settled);
+  }
+
+  // 暫離、籌碼用完沒補，或斷線：都算閒置
+  isIdle(p) {
+    if (p.leaveAfterHand) return false;
+    if (p.sittingOut || p.busted) return 'sitout';
+    return super.isIdle(p);
+  }
+
   setSitOut(userId, value) {
     const i = this.seatOf(userId);
     if (i < 0) throw new Error('你沒有坐在這桌');

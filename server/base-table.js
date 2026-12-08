@@ -104,6 +104,38 @@ class BaseTable {
     if (!this.destroyed) this.onChange();
   }
 
+  // 牌局進行中（不能刪除房間）：各遊戲自己判斷
+  busy() {
+    return false;
+  }
+
+  // 這位玩家現在算不算「閒置」：回傳原因（'offline' 斷線、'sitout' 暫離）或 false
+  isIdle(p) {
+    if (p.leaveAfterHand || p.leaveAfterGame) return false; // 已經要離座了
+    return this.isOnline(p.userId) ? false : 'offline';
+  }
+
+  // 長時間閒置（暫離、斷線）的真人：自動離座，籌碼退回（伺服器每 30 秒檢查一次）
+  kickIdle(now, ms) {
+    let kicked = false;
+    this.seats.forEach((p) => {
+      if (!p || p.bot) return;
+      const why = this.isIdle(p);
+      if (!why) { p.idleSince = null; return; }
+      if (p.idleSince == null) { p.idleSince = now; return; }
+      if (now - p.idleSince < ms) return;
+      p.idleSince = null;
+      const label = why === 'offline' ? '斷線' : '暫離';
+      const mins = Math.round(ms / 60_000);
+      this.addLog(`${p.name} ${label}超過 ${mins} 分鐘，自動離座`);
+      this.onNotice(p.userId, `你${label}超過 ${mins} 分鐘，已經自動離開「${this.name}」，桌上籌碼退回你的籌碼帳戶`);
+      this.stand(p.userId);
+      kicked = true;
+    });
+    if (kicked) this.emit();
+    return kicked;
+  }
+
   checkSeat(seat, userId) {
     seat = Number(seat);
     if (!Number.isInteger(seat) || seat < 0 || seat >= this.seats.length) throw new Error('座位不存在');
@@ -118,6 +150,7 @@ class BaseTable {
       name: this.name,
       type: this.type,
       permanent: this.permanent,
+      createdBy: this.createdBy, // 建立房間的人可以刪除房間
       seated: this.seats.filter(Boolean).map((p) => p.name),
       maxSeats: this.seats.length,
     };

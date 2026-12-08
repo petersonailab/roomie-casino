@@ -1,6 +1,30 @@
-// 桌子共用元件：買入對話框、紀錄 / 聊天側欄、快發訊息、籌碼飛行動畫
-import { h, fmt, fmtTime, modal, toast, sound, buzz } from './util.js';
+// 桌子共用元件：買入對話框、紀錄 / 聊天側欄、快發訊息、籌碼飛行動畫、刪除房間
+import { h, fmt, fmtTime, modal, toast, sound, buzz, confirmBox } from './util.js';
 import { state, act, on } from './net.js';
+
+// ---------------- 刪除房間 ----------------
+// 自己建立的房間可以刪除（管理員可以刪除任何玩家建立的房間）；預設房間不行
+export function canDeleteRoom(roomId) {
+  const room = state.lobby && state.lobby.rooms.find((r) => r.id === roomId);
+  if (!room || room.permanent || !state.me) return false;
+  return room.createdBy === state.me.id || !!state.me.isAdmin;
+}
+
+export async function deleteRoom(roomId, name) {
+  const ok = await confirmBox('刪除房間', `確定要刪除「${name}」嗎？坐在桌上的玩家會直接離座，桌上籌碼退回各自的籌碼帳戶。`, '刪除房間', 'danger');
+  if (!ok) return false;
+  const r = await act('room:delete', { roomId });
+  if (r) toast('房間已刪除', 'success');
+  return !!r;
+}
+
+// 牌桌上方的「刪除房間」按鈕：只有能刪的人看得到（refresh() 依目前資料更新）
+export function deleteRoomButton(roomId, getName) {
+  const btn = h('button', { class: 'btn ghost small room-del', title: '刪除這個房間', hidden: true, onclick: () => deleteRoom(roomId, getName()) },
+    '🗑', h('span', { class: 'room-del-label' }, ' 刪除房間'));
+  btn.refresh = () => { btn.hidden = !canDeleteRoom(roomId); };
+  return btn;
+}
 
 // 買入 / 補充籌碼對話框（籌碼不足時可直接從現金兌換）
 export function chipsDialog({ title, min, max, confirmLabel, onConfirm }) {

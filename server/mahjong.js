@@ -198,6 +198,10 @@ class MahjongTable extends BaseTable {
     }
   }
 
+  busy() {
+    return !!this.game;
+  }
+
   // ---------------- 開局 ----------------
   checkStart() {
     if (this.game || this.destroyed) return;

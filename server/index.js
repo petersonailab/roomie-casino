@@ -18,6 +18,7 @@ function createApp({
   quiet = false,
   adminUsers = config.ADMIN_USERS,
   mahjong = config.MAHJONG_ENABLED, // 麻將還在調整中：預設關閉
+  idleKickMs = config.IDLE_KICK_MS,
 } = {}) {
   const features = { mahjong: !!mahjong };
   const app = express();
@@ -160,13 +161,27 @@ function createApp({
     else pushLobby();
   }
 
+  // 刪除房間：坐著的人全部離座（籌碼退回），在看的人回到大廳
+  function closeRoom(t, reason) {
+    t.seats.forEach((p, i) => { if (p && t.seats[i]) t.removeSeat(i); });
+    io.to('room:' + t.id).emit('room:closed', { roomId: t.id, reason });
+    for (const sid of [...(io.sockets.adapter.rooms.get('room:' + t.id) || [])]) {
+      const s = io.sockets.sockets.get(sid);
+      if (!s) continue;
+      s.leave('room:' + t.id);
+      if (s.data.roomId === t.id) s.data.roomId = null;
+    }
+    destroyRoom(t);
+  }
+
   for (const r of config.DEFAULT_ROOMS) createRoom({ ...r, permanent: true });
   if (features.mahjong) for (const r of config.MAHJONG_ROOMS) createRoom({ ...r, permanent: true });
 
-  // 清除沒人的自建房間
+  // 清除沒人的自建房間；長時間暫離、斷線的玩家自動離座
   const gcTimer = setInterval(() => {
     const now = Date.now();
     for (const t of rooms.values()) {
+      if (!t.practice && idleKickMs > 0) t.kickIdle(now, idleKickMs);
       if (t.permanent) continue;
       const watchers = watcherCount(t);
       if (t.practice) {
@@ -347,6 +362,16 @@ function createApp({
     });
 
     on('room:leave', () => { leaveRoom(); });
+
+    // 刪除自己建立的房間（管理員可以刪除任何玩家建立的房間）；牌局進行中不能刪
+    on('room:delete', ({ roomId }) => {
+      const t = rooms.get(roomId);
+      if (!t || t.practice) throw new Error('房間不存在');
+      if (t.permanent) throw new Error('預設房間不能刪除');
+      if (t.createdBy !== socket.data.userId && !isAdmin(socket.data.userId)) throw new Error('只有建立房間的人可以刪除');
+      if (t.busy()) throw new Error('牌局進行中，等這一手（局）結束再刪除');
+      closeRoom(t, `「${t.name}」已經被刪除`);
+    });
 
     // ---------- 人機練習：練習籌碼、私人房間、不影響真實資金 ----------
     on('practice:start', ({ type, bots: botCount, level }) => {

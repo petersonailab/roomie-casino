@@ -1105,3 +1105,25 @@ html:has(body.in-table), body.in-table { overscroll-behavior: none; }
 @media (max-width: 700px), (max-height: 500px) {
   .mj-tags .seat-status { font-size: 10px; padding: 1px 6px; }
 }
+
+/* 刪除房間：大廳卡片右上角的 🗑、牌桌上方的按鈕 */
+.room-del-btn { position: absolute; top: 8px; right: 8px; z-index: 2; width: 34px; height: 34px; border-radius: 10px; border: 1px solid #ff6b6b55; background: #2a1420cc; color: #fff; font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.room-del-btn:hover { background: #4a1a28; border-color: #ff6b6b; }
+.room-card .room-name { padding-right: 36px; }
+.btn.room-del { border-color: #ff6b6b55; }
+
+/* 手機：斷線改成名牌上的小紅點（不把名牌撐寬） */
+@media (max-width: 700px), (max-height: 500px) {
+  .room-del-label { display: none; }
+  .seat .offline { font-size: 0; }
+  .seat .offline::before { content: '●'; font-size: 9px; color: var(--red); margin-left: 3px; vertical-align: middle; }
+}
+/* 直式手機：名牌的字、內距再小一點，人多的桌子才不會擋到手牌 */
+@media (max-width: 700px) {
+  .seat { width: 76px; }
+  .seat-box { padding: 2px 7px; gap: 4px; }
+  .seat .seat-name { font-size: 10px; max-width: 60px; }
+  .seat .seat-stack { font-size: 10px; }
+  .seat .seat-status, .seat .seat-hand { font-size: 9px; padding: 1px 6px; }
+  .dealer-btn { width: 16px; height: 16px; font-size: 9px; right: -7px; top: -7px; }
+}

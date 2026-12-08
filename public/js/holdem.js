@@ -1,7 +1,7 @@
 // 德州撲克桌面
 import { h, fmt, cardEl, flipIn, sound, clock, confirmBox, toast, notifyTurn, buzz, keepAwake } from './util.js';
 import { state, act } from './net.js';
-import { chipsDialog, SidePanel, QuickChat, ChipFx, chipCount, showAllIn, timerPercent } from './common.js';
+import { chipsDialog, deleteRoomButton, SidePanel, QuickChat, ChipFx, chipCount, showAllIn, timerPercent } from './common.js';
 
 // 手機版面（直式或橫式）：跟 CSS 的 @media 條件一樣
 const COMPACT = '(max-width: 700px), (max-height: 500px)';
@@ -29,6 +29,7 @@ export class HoldemView {
   }
 
   mount() {
+    this.delBtn = deleteRoomButton(this.roomId, () => (this.t ? this.t.name : '這個房間'));
     this.title = h('div', { class: 'table-title' });
     this.seatsEl = h('div', { class: 'seats' });
     this.boardEl = h('div', { class: 'board' });
@@ -48,6 +49,7 @@ export class HoldemView {
           h('button', { class: 'btn ghost small', onclick: () => this.leave() }, '← 大廳'),
           this.title,
           this.quick.el,
+          this.delBtn,
           this.side.toggleBtn),
         h('div', { class: 'felt-wrap' }, this.felt),
         this.actionBar),
@@ -83,8 +85,14 @@ export class HoldemView {
   }
 
   // ---------------- 更新 ----------------
+  // 大廳資料更新（例如剛建好房間）：重新判斷能不能刪除房間
+  onLobby() {
+    this.delBtn.refresh();
+  }
+
   update(t) {
     this.t = t;
+    this.delBtn.refresh();
     clock.sync(t.serverNow);
     const hd = t.hand;
     const s = t.settings;
@@ -316,6 +324,7 @@ export class HoldemView {
 
   // 擺下注籌碼：先放回預設位置（座位和桌子中央之間），自己的放在手牌右邊，再避開重疊
   placeBets() {
+    this.keepCardsClear(); // 先把擋到手牌的座位推開，籌碼再避開座位
     const chips = [...this.seatsEl.querySelectorAll('.bet-chip')];
     if (!chips.length) return;
     for (const chip of chips) {
@@ -324,6 +333,35 @@ export class HoldemView {
     }
     this.placeBottomBet();
     this.avoidBetOverlaps(chips);
+  }
+
+  // 人多的桌子（手機上特別擠）：旁邊座位的名牌、標籤、D 鈕如果壓到自己的手牌，就把那個座位往外推開
+  keepCardsClear() {
+    const mine = this.seatsEl.querySelector('.seat.me .seat-cards');
+    if (!mine || !mine.children.length) return;
+    const c = mine.getBoundingClientRect();
+    const fr = this.felt.getBoundingClientRect();
+    const W = this.felt.clientWidth;
+    const midX = (c.left + c.right) / 2;
+    const gap = 4;
+    for (const seat of this.seatsEl.querySelectorAll('.seat:not(.me):not(.empty)')) {
+      const parts = [...seat.querySelectorAll('.seat-box, .seat-status, .seat-hand, .dealer-btn, .mini-hole, .seat-cards')]
+        .map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+      if (!parts.length) continue;
+      const left = Math.min(...parts.map((r) => r.left));
+      const right = Math.max(...parts.map((r) => r.right));
+      const top = Math.min(...parts.map((r) => r.top));
+      const bottom = Math.max(...parts.map((r) => r.bottom));
+      const ox = Math.min(right, c.right + gap) - Math.max(left, c.left - gap);
+      const oy = Math.min(bottom, c.bottom) - Math.max(top, c.top);
+      if (ox <= 0 || oy <= 0) continue;
+      // 往外推（左邊的往左、右邊的往右），但不要推出桌子
+      const onLeft = (left + right) / 2 < midX;
+      const shift = onLeft ? Math.max(-ox, fr.left - left) : Math.min(ox, fr.right - right);
+      if (Math.abs(shift) < 1) continue;
+      const cur = (parseFloat(seat.style.left) / 100) * W;
+      seat.style.left = `${((cur + shift) / W) * 100}%`;
+    }
   }
 
   // 下注籌碼如果壓到名牌、手牌、狀態、公牌或別人的籌碼（手機、平板、人多的時候很常見），
